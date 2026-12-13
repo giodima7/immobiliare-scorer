@@ -354,6 +354,29 @@ function _placeHtml(zone, street, attr, suffix = '') {
     showStreet ? `<span class="place-street"> · ${escapeHtml(street)}</span>` : ''}</button>${suffix}</h2>`;
 }
 
+// Zone A / B (2026-12-13): A = within 7 min on foot of a heart (Corso Genova,
+// the Crocetta stop, Via Crema), B = the rest of My zones (filters.js
+// zoneTier/zoneWalk). Words, never a lone letter (an "A" on a property card
+// reads as the energy class); A green, B plain text — a peer, not a warning.
+// Minutes rounded up, so A always shows ≤ 7 and B ≥ 8: the number explains
+// the letter on an iPhone, where there are no tooltips.
+function _zoneMarkHtml(l) {
+  const tier = typeof zoneTier === 'function' ? zoneTier(l) : null;
+  if (!tier) return '';
+  const k = tier.toLowerCase(), esc = escapeHtml, w = zoneWalk(l);
+  let walk = '';
+  if (l.geo_precision === 'zone' || l.geo_precision === 'metro') walk = _unkHtml(t('mz.min_unk'));
+  else if (w && w.heart) walk = esc(t('mz.from', { n: Math.max(1, Math.ceil(w.min)), heart: w.heart }));
+  return `<span class="zone-mark zone-${k}" title="${esc(t('mz.tip_' + k))}"><b>${esc(t('mz.zone_' + k))}</b>${
+    walk ? '<i aria-hidden="true">·</i>' + walk : ''}</span>`;
+}
+
+// The line under zone · street: the zone mark, then a private landlord.
+function _placeSubHtml(l, priv = '') {
+  const parts = [_zoneMarkHtml(l), priv ? `<span class="place-private">${escapeHtml(priv)}</span>` : ''].filter(Boolean);
+  return parts.length ? `<div class="place-sub">${parts.join('<i aria-hidden="true">·</i>')}</div>` : '';
+}
+
 // Milan's metro line colours (ATM), for the badge in the footer.
 const _MLINE = { M1: '#E3242B', M2: '#00A651', M3: '#F7B500', M4: '#0072BC', M5: '#97509F' };
 // The lines of each station. metro_nearest_line can't be trusted (the POI
@@ -655,7 +678,8 @@ function renderRentalCard(l, opts = {}) {
         ${opts.fit != null ? scoreRingHtml(l, 40, { value: opts.fit, caption: t('ring.fit') }) : scoreRingHtml(l, 40, { caption: t('ring.score') })}
       </div>
       ${_factsHtml(l)}
-      ${_placeHtml(nb, street, `data-open-details="${id}"`, priv ? `<span class="place-private">${escapeHtml(priv)}</span>` : '')}
+      ${_placeHtml(nb, street, `data-open-details="${id}"`)}
+      ${_placeSubHtml(l, priv)}
     </div>
     ${_cardFootHtml({
       metaHtml: _metroFootHtml(l) + _freshFootHtml(l),

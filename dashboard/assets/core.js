@@ -613,8 +613,11 @@ function applyRentFilterState(r) {
       try { filterAreaMsd.setSelected(r.areas); } catch (_) {}
     }
   }
-  const mz = document.getElementById('rMyZones');
-  if (mz) mz.setAttribute('aria-pressed', String(!!r.myZones));
+  if (typeof zoneScopeOf === 'function') {
+    rentZoneScope = zoneScopeOf(r.myZones);
+    syncZoneScopeUi(rentZoneScope, 'rMyZones', 'rZoneA');
+    syncZoneScopeUi(rentZoneScope, 'dMyZones', 'dZoneA');
+  }
 }
 
 function restoreFilters() {
@@ -699,7 +702,7 @@ function rentFilterState() {
     source:    document.querySelector('#rSourceFilter .sort-tab.active')?.dataset.rsource || '',
     gemFilter: document.querySelector('#rGemFilter .gem-tab.active')?.dataset.gem || '',
     sortKey:   typeof rentSortKey !== 'undefined' ? rentSortKey : 'score_total',
-    myZones:   document.getElementById('rMyZones')?.getAttribute('aria-pressed') === 'true',
+    myZones:   typeof rentZoneScope !== 'undefined' ? rentZoneScope : '',
   };
 }
 

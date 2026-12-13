@@ -264,15 +264,15 @@ def cmd_select(args) -> None:
         rnd = random.Random(args.seed)
         todo = rnd.sample(todo, min(args.pilot, len(todo)))
     try:
-        from focus_areas import in_focus     # where the user is searching: first
+        from focus_areas import tier_rank    # where the user is searching: zone A, then B
     except Exception:
-        in_focus = lambda l: False
-    todo.sort(key=lambda l: (not in_focus(l), -(l.get("score_total") or 0)))
+        tier_rank = lambda l: 2
+    todo.sort(key=lambda l: (tier_rank(l), -(l.get("score_total") or 0)))
     # Then fair-price candidates never read: the user's zones first, cheapest first.
     have = {str(l["id"]) for l in todo}
     fair = [l for l in rows if fair_candidate(l) and str(l["id"]) not in have
             and str(l["id"]) not in done and not is_top(l, args.min_score, args.gems)]
-    fair.sort(key=lambda l: (not in_focus(l), l.get("rent_mo") or 0))
+    fair.sort(key=lambda l: (tier_rank(l), l.get("rent_mo") or 0))
     todo += fair
     # Then readings of an older rubric: every one since 2026-10-19 (the user
     # wants the grade everywhere; ~776 then, ~1.5M tokens) — where the user
@@ -283,7 +283,7 @@ def cmd_select(args) -> None:
                   or needs_bedrooms(done.get(str(l["id"])), l))]
     # Where the user searches, then labelled deals and the ones a photo
     # verdict capped (they may get their label back), then the rest.
-    again.sort(key=lambda l: (not in_focus(l),
+    again.sort(key=lambda l: (tier_rank(l),
                               not (l.get("good_value") or l.get("hidden_gem") or l.get("photo_deal") == "contradicts"),
                               -(l.get("score_total") or 0)))
     todo += again
@@ -312,9 +312,9 @@ def lacks_layout(r: dict | None) -> bool:
 def criteria_queue(rows: list, done: dict) -> list:
     """Flats fitting the user's criteria whose photos would tell the floors
     or the living room: never read, photos changed, or an older reading the
-    run step reads again — one per flat, best score first."""
+    run step reads again — one per flat, zone A first, then best score."""
     try:
-        from focus_areas import fits_criteria
+        from focus_areas import fits_criteria, tier_rank
     except Exception:
         return []
     out, groups = [], set()
@@ -330,7 +330,7 @@ def criteria_queue(rows: list, done: dict) -> list:
             continue                     # read as it is now: reading again says the same
         groups.add(g)
         out.append(l)
-    out.sort(key=lambda l: -(l.get("score_total") or 0))
+    out.sort(key=lambda l: (tier_rank(l), -(l.get("score_total") or 0)))   # zone A first
     return out
 
 

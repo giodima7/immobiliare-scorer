@@ -11,6 +11,7 @@ Usage (standalone test):
 """
 
 import html as _html
+import math
 import json
 import re as _re
 import smtplib
@@ -98,7 +99,8 @@ def fits_you(listings: list) -> list:
     room lets, auctions and short lets. The old email_config filters
     (rent <= EUR 1,100, five neighbourhood names, score >= 80) let 2 of the
     107 such flats through between 21/11 and 1/12.
-    One per flat across sites; parquet first, then highest Lume score."""
+    One per flat across sites; zone A first, then B (focus_areas.tier);
+    parquet first within each, then highest Lume score."""
     import focus_areas as fa
     c = fa.criteria()
     out = []
@@ -132,8 +134,11 @@ def fits_you(listings: list) -> list:
     for g, l in best.items():
         l = dict(l)
         l["_also_on"] = sorted({s for s in sites[g] if s and s != l.get("source")})
+        l["_tier"], l["_walk"] = fa.tier(l), fa.walk(l)
         flats.append(l)
-    flats.sort(key=lambda l: ("parquet" not in _text(l), -(l.get("score_total") or 0),
+    # Zone A first (2026-12-13: within a few minutes on foot of Corso Genova,
+    # Crocetta, Porta Romana), then B; parquet, score, value within each.
+    flats.sort(key=lambda l: (l["_tier"] != "A", "parquet" not in _text(l), -(l.get("score_total") or 0),
                               l.get("comps_delta_pct") if l.get("comps_delta_pct") is not None else 9e9))
     return flats
 
@@ -373,8 +378,16 @@ def _listing_tile(l: dict) -> str:
                  else f'<span style="color:{_INK};font-weight:600;">{_nb(street)}</span>')
     else:
         place = f'<span style="color:{_INK};font-weight:600;">{_e(zone)}</span>'
+    walk = ""
+    if l.get("_walk") and l.get("_tier"):
+        a = l["_tier"] == "A"
+        walk = (f'<div style="font-size:14px;line-height:20px;color:{_SEC};padding-top:2px;">'
+                f'<span style="color:{_GOOD if a else _INK};font-weight:600;">Zone {l["_tier"]}</span>'
+                + (f'&nbsp;· {_e(_walk_text(l))}' if _walk_text(l) else '') + '</div>')
     metro = ""
-    if l.get("metro_nearest_name") and l.get("metro_walk_min"):
+    # The metro stop, unless it is the heart just named (Crocetta).
+    if (l.get("metro_nearest_name") and l.get("metro_walk_min")
+            and not (l.get("_walk") and l["_walk"][1].lower() == str(l["metro_nearest_name"]).lower())):
         metro = (f'<div style="font-size:14px;line-height:20px;color:{_SEC};padding-top:2px;">'
                  f'{int(l["metro_walk_min"])} min walk to {_e(l["metro_nearest_name"])}</div>')
     pos, neg = _reasons(l)
@@ -410,7 +423,7 @@ def _listing_tile(l: dict) -> str:
     </tr></table>
     <div style="font-size:16px;line-height:22px;font-weight:600;color:{_INK};padding-top:10px;">{_facts(l)}</div>
     <div style="font-size:15px;line-height:21px;color:{_SEC};padding-top:3px;">{place}</div>
-    {metro}{reasons}{note}
+    {walk}{metro}{reasons}{note}
   </td></tr>
   <tr><td style="padding:10px 16px 0;">
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:1px solid #EFEBE5;"><tr>
@@ -420,6 +433,48 @@ def _listing_tile(l: dict) -> str:
   </td></tr>
 </table>
 </td></tr>'''
+
+
+def _walk_text(l: dict) -> str:
+    """"5 min from Crocetta" — rounded up like the dashboard (cards.js
+    _zoneMarkHtml), so zone A always reads ≤ walk_min and B above it; ""
+    when the position is only the zone's or a metro stop's."""
+    if l.get("geo_precision") in ("zone", "metro"):
+        return ""
+    m, heart = l["_walk"]
+    return f"{max(1, math.ceil(m))} min from {heart}"
+
+
+def _hearts_line() -> str:
+    """"Corso Genova, Crocetta or Porta Romana" and the minutes, from
+    focus_areas.json "core"."""
+    try:
+        import focus_areas as fa
+        c = fa.core()
+    except Exception:
+        c = {}
+    names = [h.get("name") for h in c.get("hearts") or [] if h.get("name")]
+    if not names:
+        return "", 0
+    joined = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " or " + names[-1]
+    return joined, int(c.get("walk_min") or 0)
+
+
+def _counts(listings: list) -> "tuple[int, int] | None":
+    """(zone A, zone B) or None when the rows carry no tier (no criteria)."""
+    if not listings or "_tier" not in listings[0]:
+        return None
+    a = sum(1 for l in listings if l.get("_tier") == "A")
+    return a, len(listings) - a
+
+
+def _title(n: int, ab: "tuple[int, int] | None") -> str:
+    if ab is None:
+        return f"{n} new flat{'s' if n != 1 else ''} that fit{'s' if n == 1 else ''} you"
+    a, b = ab
+    if a:
+        return f"{a} new flat{'s' if a != 1 else ''} in zone A" + (f" (+{b} in B)" if b else "")
+    return f"{b} new flat{'s' if b != 1 else ''} in zone B"
 
 
 def _date_label() -> str:
@@ -440,14 +495,31 @@ def _preheader(listings: list, total: int) -> str:
     return _e(s) + "&#847;&zwnj;&nbsp;" * 12
 
 
-def _build_html(listings: list, total: int | None = None) -> str:
+def _build_html(listings: list, total: int | None = None, ab: "tuple[int, int] | None" = None) -> str:
     total = total or len(listings)
     rest  = total - len(listings)
-    title = f"{total} new flat{'s' if total != 1 else ''} that fit{'s' if total == 1 else ''} you"
-    sub   = ("The best 6: parquet first, then highest Lume score." if rest > 0
-             else "Parquet first, then highest Lume score.")
+    title = _title(total, ab)
+    order = "Parquet first, then highest Lume score."
+    hearts, walk_min = _hearts_line()
+    if ab and hearts and ab[0]:
+        sub = f"Within {walk_min} min on foot of {_e(hearts)}. {order}"
+    elif ab and hearts:
+        sub = (f"None in zone A today. These are in your other zones, more than {walk_min} min "
+               f"on foot from {_e(hearts)}. {order}")
+    else:
+        sub = "The best 6: parquet first, then highest Lume score." if rest > 0 else order
     more  = f"and {rest} more in Lume&nbsp;→" if rest > 0 else "Open Lume&nbsp;→"
-    tiles = "\n".join(_listing_tile(l) for l in listings)
+    tiles = []
+    for k, l in enumerate(listings):
+        # Zone B starts: its own heading, after the zone A flats.
+        if ab and ab[0] and l.get("_tier") != "A" and (k == 0 or listings[k - 1].get("_tier") == "A"):
+            tiles.append(f'<tr><td style="padding:10px 4px 12px;">'
+                         f'<div style="font-size:18px;line-height:24px;font-weight:700;color:{_INK};">Zone B · a bit further</div>'
+                         f'<div style="font-size:14px;line-height:20px;color:{_SEC};padding-top:2px;">'
+                         f'{ab[1]} in your other zones, more than {walk_min} min on foot from {_e(hearts)}.</div>'
+                         f'</td></tr>')
+        tiles.append(_listing_tile(l))
+    tiles = "\n".join(tiles)
     return f'''<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -508,10 +580,14 @@ def _criteria_line() -> str:
     return "&nbsp;· ".join(_nb(b) for b in bits)
 
 
-def _build_text(listings: list, total: int | None = None) -> str:
+def _build_text(listings: list, total: int | None = None, ab: "tuple[int, int] | None" = None) -> str:
     total = total or len(listings)
-    lines = [f"{total} new flat{'s' if total != 1 else ''} that fit{'s' if total == 1 else ''} you · {_date_label()}", ""]
+    lines = [f"{_title(total, ab)} · {_date_label()}", ""]
+    hearts, walk_min = _hearts_line()
     for k, l in enumerate(listings, 1):
+        if ab and ab[0] and l.get("_tier") != "A" and (k == 1 or listings[k - 2].get("_tier") == "A"):
+            lines += [f"ZONE B · a bit further: {ab[1]} in your other zones, more than {walk_min} min on foot "
+                      f"from {hearts}.", ""]
         t, unit, _, cost = _money(l)
         _, vs = _vs_nearby(l)
         head = f"€{_fmt(t)}{unit} ({cost})" + (f" · {vs}" if vs else "")
@@ -523,8 +599,10 @@ def _build_text(listings: list, total: int | None = None) -> str:
         street = _street(l)
         lines += [f"{k}. {head}",
                   f"   {' · '.join(facts)}",
-                  f"   {' · '.join(x for x in (l.get('neighbourhood'), street) if x)}",
-                  f"   {l.get('url', '')}", ""]
+                  f"   {' · '.join(x for x in (l.get('neighbourhood'), street) if x)}"]
+        if l.get("_walk") and l.get("_tier"):
+            lines.append(f"   Zone {l['_tier']}" + (f" · {_walk_text(l)}" if _walk_text(l) else ""))
+        lines += [f"   {l.get('url', '')}", ""]
     rest = total - len(listings)
     lines.append(f"and {rest} more in Lume: {DASHBOARD_URL}" if rest > 0 else f"Open Lume: {DASHBOARD_URL}")
     return "\n".join(lines)
@@ -554,8 +632,9 @@ def send_digest(listings: list, config: dict | None = None):
         return
 
     n        = len(matches)
+    ab       = _counts(matches)          # (zone A, zone B); fits_you puts A first
     filtered = matches[:MAX_TILES]
-    subject  = f"{n} new flat{'s' if n != 1 else ''} that fit{'s' if n == 1 else ''} you · {_date_label()}"
+    subject  = f"{_title(n, ab)} · {_date_label()}"
 
     smtp_user = (config.get("smtp_user") or "").strip()
     to_addrs  = [a for a in (config.get("to_addrs") or []) if a]
@@ -566,7 +645,7 @@ def send_digest(listings: list, config: dict | None = None):
         print("\n" + "═" * 62)
         print(f"  DIGEST  {subject}")
         print("═" * 62)
-        print(_build_text(filtered, n))
+        print(_build_text(filtered, n, ab))
         print("═" * 62 + "\n")
         return
 
@@ -574,8 +653,8 @@ def send_digest(listings: list, config: dict | None = None):
     msg["Subject"] = subject
     msg["From"]    = smtp_user
     msg["To"]      = ", ".join(to_addrs)
-    msg.attach(MIMEText(_build_text(filtered, n), "plain",  "utf-8"))
-    msg.attach(MIMEText(_build_html(filtered, n), "html",   "utf-8"))
+    msg.attach(MIMEText(_build_text(filtered, n, ab), "plain",  "utf-8"))
+    msg.attach(MIMEText(_build_html(filtered, n, ab), "html",   "utf-8"))
 
     try:
         with smtplib.SMTP(

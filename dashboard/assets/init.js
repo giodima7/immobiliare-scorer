@@ -394,7 +394,7 @@ document.getElementById('rSortSelect')?.addEventListener('change', e => {
   saveFilters();
 });
 document.getElementById('rBtnReset').addEventListener('click', () => {
-  document.getElementById('rMyZones')?.setAttribute('aria-pressed', 'false');
+  rentZoneScope = '';
   const _idEl = document.getElementById('rIdSearch');
   if (_idEl) _idEl.value = '';
   filterAreaMsd.clear();
@@ -1030,15 +1030,11 @@ document.getElementById('rentGrid')?.addEventListener('click', e => {
 });
 document.getElementById('rMoreDone')?.addEventListener('click', () => toggleRentPanel(null));
 // "My zones": the zones drawn street by street (filters.js inMyZones).
-document.getElementById('rMyZones')?.addEventListener('click', e => {
-  const b = e.currentTarget;
-  b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true'));
-  renderRentals(); saveFilters();
-});
-document.getElementById('dMyZones')?.addEventListener('change', e => {
-  document.getElementById('rMyZones')?.setAttribute('aria-pressed', String(e.target.checked));
-  renderRentals(); saveFilters();
-});
+// Off / A + B / A only (2026-12-13): "My zones" switches, "A only" narrows.
+for (const [id, which] of [['rMyZones', 'mz'], ['rZoneA', 'a'], ['dMyZones', 'mz'], ['dZoneA', 'a']])
+  document.getElementById(id)?.addEventListener('click', () => {
+    rentZoneScope = nextZoneScope(rentZoneScope, which); renderRentals(); saveFilters();
+  });
 loadMyZones().then(() => {
   if (getRentFilters().myZones) renderRentals();
   if (typeof saleFilters === 'function' && saleFilters().myZones && ALL_SALE.length) renderSales();

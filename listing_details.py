@@ -648,9 +648,9 @@ def build_queue(source: str, cache: dict | None = None,
     except Exception:
         top_score = 75
     try:
-        from focus_areas import in_focus
+        from focus_areas import in_focus, tier_rank
     except Exception:
-        in_focus = lambda l: False
+        in_focus, tier_rank = (lambda l: False), (lambda l: 2)
     today = date.today()
     focus, suspect, top, deals, new, rest, adv = [], [], [], [], [], [], []
     for l in rows:
@@ -670,11 +670,14 @@ def build_queue(source: str, cache: dict | None = None,
         # without a logo — only the page says which (the "Private" filter).
         if (source == "idealista" and not l.get("agency_name") and not entry.get("gone")
                 and not f.get("advertiser_checked")):
-            (focus if in_focus(l) else adv).append((-(l.get("score_total") or 0), (lid, l["url"])))
+            if in_focus(l):              # zone A before B, then best score
+                focus.append(((tier_rank(l), -(l.get("score_total") or 0)), (lid, l["url"])))
+            else:
+                adv.append((-(l.get("score_total") or 0), (lid, l["url"])))
             continue
         if not entry.get("gone") and not (f.get("costs_read") and f.get("room_checked")):
             if in_focus(l):
-                focus.append((-(l.get("score_total") or 0), (lid, l["url"])))
+                focus.append(((tier_rank(l), -(l.get("score_total") or 0)), (lid, l["url"])))
                 continue
             if (l.get("score_total") or 0) >= top_score or l.get("hidden_gem"):
                 top.append((-(l.get("score_total") or 0), (lid, l["url"])))

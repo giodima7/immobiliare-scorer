@@ -1,6 +1,11 @@
 """Areas the user is searching right now (focus_areas.json): their listings
 get their listing page (costs) and photos read before everything else
-(listing_details.build_queue, photo_eval.cmd_select)."""
+(listing_details.build_queue, photo_eval.cmd_select).
+
+Two tiers since 2026-12-13 ("core" in the file): zone A is within a few
+minutes on foot of the places the user loves most (Corso Genova, Crocetta,
+Porta Romana at Via Crema/Piacenza); zone B is the rest of the areas. Both
+are "in focus"; A goes first."""
 from __future__ import annotations
 
 import json
@@ -13,25 +18,36 @@ import data_dir
 # In dashboard/ since 2026-10-31: the dashboard's "My zones" filter reads it too
 # (Cloudflare publishes only that folder; the repository is public anyway).
 PATH = Path(__file__).resolve().parent / "dashboard" / "focus_areas.json"
-_cache: tuple | None = None   # (mtime, compiled areas)
+_cache: tuple | None = None   # (mtime, compiled areas, core)
 
 
-def _areas() -> list:
+def _load() -> tuple:
     global _cache
     try:
         mtime = PATH.stat().st_mtime
     except OSError:
-        return []
+        return [], {}
     if _cache is None or _cache[0] != mtime:
         try:
-            raw = json.loads(PATH.read_text()).get("areas") or []
+            d = json.loads(PATH.read_text())
         except (OSError, ValueError):
-            raw = []
+            d = {}
+        raw = d.get("areas") or []
         _cache = (mtime, [(re.compile(a["label"], re.I) if a.get("label") else None,
                            tuple(a["center"]) if a.get("center") else None,
                            float(a.get("radius_m") or 0),
-                           [tuple(p) for p in a.get("polygon") or []]) for a in raw])
-    return _cache[1]
+                           [tuple(p) for p in a.get("polygon") or []]) for a in raw],
+                  d.get("core") or {})
+    return _cache[1], _cache[2]
+
+
+def _areas() -> list:
+    return _load()[0]
+
+
+def core() -> dict:
+    """focus_areas.json "core": walk_min, detour, m_per_min, hearts."""
+    return _load()[1]
 
 
 def _in_polygon(lat: float, lon: float, poly: list) -> bool:
@@ -51,7 +67,63 @@ def _dist_m(a: tuple, b: tuple) -> float:
     return 6371000 * math.hypot(x, (b[0] - a[0]) * r)
 
 
+def _dist_line_m(p: tuple, a: tuple, b: tuple) -> float:
+    """Metres from p to the segment a–b (a street), flat-earth — fine at
+    city scale."""
+    r = math.pi / 180
+    k = math.cos(a[0] * r)
+    ax, ay, bx, by, px, py = a[1] * k, a[0], b[1] * k, b[0], p[1] * k, p[0]
+    dx, dy = bx - ax, by - ay
+    t = 0.0 if not (dx or dy) else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+    return _dist_m(p, (ay + t * dy, (ax + t * dx) / k))
+
+
+def walk(l: dict) -> "tuple[float, str] | None":
+    """(minutes on foot, heart name) to the nearest heart of zone A, or
+    None without coordinates or hearts."""
+    c = core()
+    lat, lon = l.get("latitude"), l.get("longitude")
+    if not c.get("hearts") or not lat or not lon:
+        return None
+    try:
+        p = (float(lat), float(lon))
+    except (TypeError, ValueError):
+        return None
+    best = None
+    for h in c["hearts"]:
+        if h.get("line"):
+            m = _dist_line_m(p, tuple(h["line"][0]), tuple(h["line"][-1]))
+        elif h.get("point"):
+            m = _dist_m(p, tuple(h["point"]))
+        else:
+            continue
+        if best is None or m < best[0]:
+            best = (m, h.get("name") or "")
+    if best is None:
+        return None
+    return best[0] * float(c.get("detour") or 1.3) / float(c.get("m_per_min") or 80), best[1]
+
+
+def tier(l: dict) -> "str | None":
+    """"A" within walk_min minutes of a heart, "B" elsewhere in the focus
+    areas, None outside both."""
+    w = walk(l)
+    if w is not None and w[0] <= float(core().get("walk_min") or 0):
+        return "A"
+    return "B" if _in_areas(l) else None
+
+
+def tier_rank(l: dict) -> int:
+    """0 for zone A, 1 for B, 2 outside — a sort key."""
+    return {"A": 0, "B": 1}.get(tier(l), 2)
+
+
 def in_focus(l: dict) -> bool:
+    """Zone A or B."""
+    return tier(l) is not None
+
+
+def _in_areas(l: dict) -> bool:
     """The listing's neighbourhood matches a focus area's label, or it lies
     within that area's radius or polygon."""
     nb = l.get("neighbourhood") or ""
@@ -106,9 +178,11 @@ def fits_criteria(l: dict, c: dict | None = None) -> bool:
 _PRIORITY_CACHE: dict = {}
 
 
-def priority_slugs(source: str, min_n: int = 15, min_share: float = 0.10) -> set:
+def priority_slugs(source: str, min_n: int = 15, min_share: float = 0.10,
+                   only_a: bool = False) -> set:
     """{scan_area} of `source` with ≥ min_n live listings in a focus area
-    making up ≥ min_share of the area's live listings."""
+    (zone A only with only_a) making up ≥ min_share of the area's live
+    listings."""
     rentals = data_dir.listings_path("milano", "rental")
     try:
         mtime = rentals.stat().st_mtime
@@ -124,10 +198,13 @@ def priority_slugs(source: str, min_n: int = 15, min_share: float = 0.10) -> set
         for l in rows:
             if l.get("is_stale") or not l.get("scan_area"):
                 continue
-            c = counts.setdefault((l.get("source") or "immobiliare", l["scan_area"]), [0, 0])
+            c = counts.setdefault((l.get("source") or "immobiliare", l["scan_area"]), [0, 0, 0])
+            t = tier(l)
             c[0] += 1
-            c[1] += in_focus(l)
+            c[1] += t is not None
+            c[2] += t == "A"
         _PRIORITY_CACHE.clear()
         _PRIORITY_CACHE.update(key=key, counts=counts)
-    return {area for (src, area), (n, f) in _PRIORITY_CACHE["counts"].items()
-            if src == source and f >= min_n and f >= min_share * n}
+    k = 2 if only_a else 1
+    return {area for (src, area), c in _PRIORITY_CACHE["counts"].items()
+            if src == source and c[k] >= min_n and c[k] >= min_share * c[0]}
