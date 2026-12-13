@@ -10,6 +10,7 @@ Usage (standalone test):
     python3 email_digest.py
 """
 
+import html as _html
 import json
 import re as _re
 import smtplib
@@ -25,7 +26,8 @@ CONFIG_PATH = BASE_DIR / "email_config.json"
 # Public dashboard URL (Cloudflare Pages). Override via the LUME_DASHBOARD_URL
 # env var when running against a custom domain or the Pages preview branch.
 import os as _os
-DASHBOARD_URL = _os.environ.get("LUME_DASHBOARD_URL", "https://lume.pages.dev")
+# Was "https://lume.pages.dev" until 2026-12-13: not this project's site.
+DASHBOARD_URL = _os.environ.get("LUME_DASHBOARD_URL", "https://immobiliare-scorer.pages.dev")
 
 DEFAULT_CONFIG: dict = {
     "enabled":   False,
@@ -85,41 +87,79 @@ def apply_digest_filters(listings: list, filters: dict) -> list:
     return result
 
 
-# ── Design helpers (matches dashboard CSS tokens) ─────────────────────────────
-
-def _score_style(score) -> tuple[str, str, str]:
-    """(bg, text_color, border_color) for the score circle badge."""
-    try:
-        s = int(score)
-        if s >= 70: return "rgba(22,163,74,0.12)", "#15803D", "#16A34A"
-        if s >= 50: return "rgba(217,119,6,0.12)",  "#B45309", "#D97706"
-        return       "rgba(220,38,38,0.12)",  "#B91C1C", "#DC2626"
-    except (TypeError, ValueError):
-        return "rgba(107,114,128,0.12)", "#6B7280", "#9CA3AF"
+MAX_TILES = 6   # the best ones; the rest are counted and linked
 
 
-def _fascia_style(fascia: str) -> tuple[str, str]:
-    """(bg, color) for fascia badge — mirrors .fascia-B/C/D/E/R in CSS."""
-    m = {
-        "A": ("rgba(45,106,79,0.12)",  "#1E5038"),
-        "B": ("rgba(45,106,79,0.12)",  "#1E5038"),
-        "C": ("rgba(22,163,74,0.12)",  "#15803D"),
-        "D": ("rgba(217,119,6,0.12)",  "#92400E"),
-        "E": ("rgba(220,38,38,0.12)",  "#991B1B"),
-        "R": ("rgba(107,114,128,0.12)","#6B7280"),
-    }
-    return m.get(str(fascia or "").upper(), ("rgba(107,114,128,0.12)", "#6B7280"))
+def fits_you(listings: list) -> list:
+    """The new flats the user would live in (2026-12-13): focus_areas
+    criteria (their zones street by street, >= 60 m2, 1st floor and up,
+    <= EUR 2,200 all-in) plus a separate bedroom (2+ rooms and not a studio
+    by its text) and no "casa di ringhiera", leaving out suspect prices,
+    room lets, auctions and short lets. The old email_config filters
+    (rent <= EUR 1,100, five neighbourhood names, score >= 80) let 2 of the
+    107 such flats through between 21/11 and 1/12.
+    One per flat across sites; parquet first, then highest Lume score."""
+    import focus_areas as fa
+    c = fa.criteria()
+    out = []
+    for l in listings:
+        if not fa.fits_criteria(l, c):
+            continue
+        # Not a home to rent for years: a price the comps call impossible,
+        # fake or room lets, auctions, short lets / corporate rentals.
+        if any(l.get(k) for k in ("price_suspect", "is_fake", "is_room_let", "is_auction")):
+            continue
+        if "short-let" in str(l.get("score_cap_reason") or ""):
+            continue
+        if (l.get("rooms") or 0) < 2 or l.get("text_says_studio"):
+            continue
+        if "ringhiera" in _text(l):
+            continue
+        if not l.get("rent_mo"):
+            continue
+        out.append(l)
+    # One flat listed on several sites (dup_group) shows once: the copy with
+    # the best score, naming the other sites.
+    best: dict = {}
+    for l in out:
+        g = l.get("dup_group") or l.get("id")
+        if g not in best or (l.get("score_total") or 0) > (best[g].get("score_total") or 0):
+            best[g] = l
+    sites: dict = {}
+    for l in out:
+        sites.setdefault(l.get("dup_group") or l.get("id"), []).append(l.get("source"))
+    flats = []
+    for g, l in best.items():
+        l = dict(l)
+        l["_also_on"] = sorted({s for s in sites[g] if s and s != l.get("source")})
+        flats.append(l)
+    flats.sort(key=lambda l: ("parquet" not in _text(l), -(l.get("score_total") or 0),
+                              l.get("comps_delta_pct") if l.get("comps_delta_pct") is not None else 9e9))
+    return flats
 
 
-def _vs_omi_style(pct) -> tuple[str, str]:
-    """(bg, color) for vs-OMI pill — mirrors .vs-below/.vs-at/.vs-above."""
-    try:
-        v = float(pct)
-        if v <= 0:  return "rgba(22,163,74,0.12)",  "#15803D"
-        if v < 10:  return "rgba(217,119,6,0.12)",  "#92400E"
-        return             "rgba(220,38,38,0.12)",  "#991B1B"
-    except (TypeError, ValueError):
-        return "rgba(217,119,6,0.12)", "#92400E"
+def _text(l: dict) -> str:
+    return " ".join(str(l.get(k) or "") for k in
+                    ("description", "photo_note_it", "photo_note_en", "title", "photo_features", "photo_tags")).lower()
+
+
+def _all_in(l: dict):
+    """Monthly rent + condo fees, as the dashboard shows it."""
+    return l.get("effective_rent_mo") or l.get("rent_mo")
+
+
+# ── Design (2026-12-13) ─────────────────────────────────────────────────────────
+# One column, max 560 px, email-safe (tables, inline styles, solid hex, no SVG)
+# so it survives Gmail iOS and its dark mode. A tile is the dashboard card the
+# user approved: photo, all-in price + score ring, money line, "rooms · m² ·
+# floor, lift", zone · street, up to two reasons, "Open on <site>". An unknown
+# value is a muted word with a dashed circle, never "?". Spec and mockup were
+# made by a design review against Rightmove / Zillow / Redfin / Idealista alerts.
+
+_INK, _SEC, _MUTED, _DOT = "#1A1A1A", "#6B6560", "#6F6962", "#A09990"
+_GOOD, _WARN, _BAD, _GEM, _BRAND = "#1F6B4C", "#8A5410", "#B42318", "#5B3FB0", "#2A7A5A"
+_SITES = {"immobiliare": "Immobiliare.it", "idealista": "Idealista", "casait": "Casa.it", "subito": "Subito.it"}
+_SEP = f'<span style="color:{_DOT};font-weight:400;">&nbsp;· </span>'
 
 
 def _fmt(n) -> str:
@@ -131,419 +171,362 @@ def _fmt(n) -> str:
 
 
 def _floor_display(l: dict) -> str | None:
-    """
-    Return a short floor label for the facts strip cell.
-    Full strings like "6° piano con ascensore" are abbreviated to "Floor 6"
-    so they don't overflow the narrow fact cell.
-    """
+    """Short floor label for the plain-text part."""
     fn    = l.get("floor_n")
     floor = (l.get("floor") or "").strip()
     if fn is not None:
-        if fn == 0:  return "Ground"
+        if fn == 0:  return "Ground floor"
         if fn  < 0:  return "Basement"
         return f"Floor {fn}"
     if floor:
         m = _re.search(r'(\d+)', floor)
         if m:   return f"Floor {m.group(1)}"
         if _re.search(r'terra|ground', floor, _re.I):
-            return "Ground"
-        return floor[:14]  # last-resort truncation
+            return "Ground floor"
+        return floor[:14]
     return None
 
 
-def _why_sentence(l: dict, omi_mid) -> tuple[str, bool] | tuple[None, None]:
-    """
-    Returns (html_text, is_positive) for the insight sentence.
-    is_positive=True  → green .why-sentence background
-    is_positive=False → neutral grey background
-    """
-    dp   = l.get("comps_delta_pct")
-    n    = l.get("comps_n") or 0
-    med  = l.get("comps_median")
-    conf = (l.get("comps_conf_label") or "").lower()
-
-    if dp is not None and med is not None:
-        abs_dp = abs(dp)
-        conf_str = (
-            "Lume is confident"  if conf == "high" else
-            "Lume is fairly sure" if conf == "medium" else
-            "Lume isn't sure — thin data" if conf == "low" else
-            ""
-        )
-        cpart  = f"€{med}/m²/mo · {conf_str}" if conf_str else f"€{med}/m²/mo"
-        if l.get("hidden_gem"):
-            return (f"<strong>Hidden Gem</strong> — {abs_dp:.1f}% below similar flats nearby ({cpart}).", True)
-        if l.get("good_value"):
-            return (f"<strong>Great Value</strong> — {abs_dp:.1f}% below similar flats nearby ({cpart}).", True)
-        if dp <= -3:
-            return (f"{abs_dp:.1f}% below similar flats nearby ({cpart}).", True)
-        if dp >= 5:
-            return (f"{dp:.1f}% above similar flats nearby ({cpart}) — above market rate.", False)
-        return (f"In line with similar flats nearby, {n} similar flats nearby ({cpart}).", False)
-
-    if omi_mid:
-        zona = l.get("omi_zona") or "zone"
-        return (f"No local flats to compare — Lume benchmarked against OMI {zona} (€{omi_mid}/m²/mo).", False)
-
-    return None, None
+def _e(s) -> str:
+    return _html.escape(str(s or ""), quote=True)
 
 
-def _lume_verdict(l: dict) -> str:
-    """One-line Lume verdict displayed under each card in the email."""
-    score = l.get("score_total") or 0
-    if l.get("hidden_gem"):  return "Lume says: hidden gem — go look."
-    if l.get("good_value"):  return "Lume says: reasonable for the area."
-    if score >= 70:          return "Lume says: solid choice."
-    return "Lume says: take a look but check the details."
+def _nb(s) -> str:
+    """Keep a short phrase on one line (and iOS from auto-linking a street)."""
+    return _e(s).replace(" ", "&nbsp;")
 
 
-# ── Card tile builder ──────────────────────────────────────────────────────────
+def _unk(word: str) -> str:
+    return (f'<span style="color:{_MUTED};font-weight:500;white-space:nowrap;">'
+            f'<span style="display:inline-block;width:9px;height:9px;border:1px dashed #8C857E;'
+            f'border-radius:50%;margin-right:4px;vertical-align:-1px;"></span>{_e(word)}</span>')
+
+
+def _tone(text: str, color: str) -> str:
+    return f'<span style="color:{color};font-weight:600;white-space:nowrap;">{_e(text)}</span>'
+
+
+def _money(l: dict) -> tuple:
+    """(total, unit, cost part html, cost part text) — the dashboard's monthlyCost."""
+    rent  = l.get("rent_mo") or 0
+    incl  = l.get("condo_included") is True
+    condo = 0 if incl else (l.get("spese_condominiali") or 0)
+    if condo > rent * 0.5:          # a yearly figure typed as monthly
+        return rent, "/mo rent only", _tone("fees to check", _WARN), "fees to check"
+    total = rent + condo
+    if incl:
+        return total, "/mo all-in", _tone("fees included", _GOOD), "fees included"
+    if condo:
+        txt = f"rent €{_fmt(rent)} + condo €{_fmt(condo)}"
+        html = _tone(txt, _WARN) if condo >= 0.25 * rent else f'<span style="white-space:nowrap;">{_e(txt)}</span>'
+        return total, "/mo all-in", html, txt
+    return total, "/mo rent only", _unk("condo not stated"), "condo not stated"
+
+
+def _vs_nearby(l: dict) -> tuple:
+    """(html, text) or (None, None) — the comps verdict; OMI is never shown."""
+    if l.get("price_suspect"):
+        return _tone("Check the price", _WARN), "check the price"
+    dp = l.get("comps_delta_pct")
+    if dp is None:
+        return None, None
+    n = round(abs(dp))
+    if n < 1:
+        return f'<span style="white-space:nowrap;">In line with nearby</span>', "in line with nearby"
+    txt = f"{n}% {'below' if dp < 0 else 'above'} nearby"
+    if dp <= -5:
+        return _tone(txt, _GOOD), txt
+    if dp >= 5:
+        return _tone(txt, _BAD), txt
+    return f'<span style="white-space:nowrap;">{txt}</span>', txt
+
+
+def _facts(l: dict) -> str:
+    rooms, sqm, fn = l.get("rooms"), l.get("sqm"), l.get("floor_n")
+    parts = [("Studio" if rooms == 1 else f"{rooms} rooms") if rooms else _unk("rooms"),
+             f"{_fmt(sqm)} m²" if sqm else _unk("m²")]
+    if fn is None:
+        floor = _unk("floor")
+    elif fn < 0:
+        floor = f'<span style="color:{_BAD};">Basement</span>'
+    else:
+        floor = "Ground floor" if fn == 0 else f"Floor {fn}"
+        lift = l.get("elevator")
+        if fn >= 2:
+            if lift is True:
+                floor += ", lift"
+            elif lift is False:
+                floor += f', <span style="color:{_BAD if fn >= 4 else _WARN};">no lift</span>'
+            else:
+                floor += ", " + _unk("lift")
+        elif fn == 1 and lift is True:
+            floor += ", lift"
+    parts.append(floor)
+    if (l.get("bathrooms") or 0) >= 2:
+        parts.append(f"{l['bathrooms']} baths")
+    if (rooms or 0) >= 3 and l.get("bedrooms") is not None:
+        parts.append(f"{l['bedrooms']} bedroom{'s' if l['bedrooms'] != 1 else ''}")
+    return _SEP.join(p if p.startswith("<span") else f'<span style="white-space:nowrap;">{p}</span>' for p in parts)
+
+
+def _street(l: dict) -> str:
+    parts = [p.strip() for p in (l.get("address") or "").split(",") if p.strip()]
+    if not parts:
+        return ""
+    s = parts[0]
+    if len(parts) > 1 and _re.fullmatch(r"\d+\s*[a-zA-Z]?(/\w+)?", parts[1]):
+        s += " " + parts[1]
+    s = _re.sub(r"\s+", " ", s)
+    return s[:1].upper() + s[1:]
+
+
+def _reasons(l: dict) -> tuple:
+    """(positive text, (negative text, sentiment)) — property reasons and the
+    short-let flag only: price reasons repeat the money line, location ones
+    the metro (or a no-geo artefact)."""
+    pos = neg = None
+    seen = set()
+    for r in l.get("score_reasons") or []:
+        if not isinstance(r, dict):
+            continue
+        key = r.get("i18n_key") or r.get("text")
+        if key in seen:
+            continue
+        seen.add(key)
+        if key == "reason.price.corporate":
+            txt, s = "Short-let / corporate agency", "warn"
+        elif (r.get("component") or "").lower() != "property" or key == "reason.property.no_lift":
+            continue
+        else:
+            txt = _re.sub(r"(?i)^below average for the area\s*—\s*", "", r.get("text") or "")
+            txt = _re.sub(r"(?i)(^|,\s*)floor \d+ with lift", "", txt).strip(" ,")
+            s = r.get("sentiment")
+        if not txt:
+            continue
+        txt = txt[0].upper() + txt[1:]
+        if s == "positive" and pos is None:
+            pos = txt
+        elif s in ("negative", "warn") and neg is None:
+            neg = (txt, s)
+    return pos, neg
+
+
+def _img(l: dict) -> str:
+    u = l.get("thumbnail") or ""
+    if "im-cdn.it/image/" in u:
+        u = _re.sub(r"/[a-z]+-c\.jpg$", "/xs-c.jpg", u)     # 640 px, as the dashboard does
+    elif "idealista." in u:
+        u = _re.sub(r"\.webp$", ".jpg", u)
+    elif "casa.it/" in u:
+        u = u.replace("/360x265/", "/1024x768/")
+    return u if u.startswith("https://") else ""
+
+
+def _ring(score) -> str:
+    if score is None:
+        return ""
+    s = int(score)
+    ring, ink = (("#2A7A5A", _GOOD) if s >= 70 else ("#E8922A", _WARN) if s >= 45 else ("#E05C4B", _BAD))
+    return (f'<div style="width:40px;height:40px;border:3px solid {ring};border-radius:23px;font-size:16px;'
+            f'line-height:40px;font-weight:700;color:{ink};text-align:center;">{s}</div>'
+            f'<div style="font-size:11px;line-height:14px;color:{_MUTED};text-align:center;padding-top:3px;">score</div>')
+
 
 def _listing_tile(l: dict) -> str:
-    """
-    Render one card as a full-width table block.
-    Designed to match the dashboard 'Variant A' card layout.
-    """
-    score     = l.get("score_total", "–")
-    neigh     = l.get("neighbourhood") or "?"
-    address   = (l.get("address") or "").strip()
-    fascia    = l.get("omi_fascia") or "?"
-    rent      = l.get("rent_mo")
-    spese     = l.get("spese_condominiali")
-    sqm       = l.get("sqm")
-    ask_psqm  = l.get("ask_psqm")
-    rooms     = l.get("rooms")
-    vs_pct    = l.get("vs_omi_rent_pct")
-    vs_lbl    = (l.get("vs_omi_label") or "").strip()
-    url       = l.get("url", "#")
-    thumbnail = l.get("thumbnail") or ""
-    source    = l.get("source", "immobiliare")
-    omi_mid   = l.get("omi_rent_mid")
-    omi_rmin  = l.get("omi_rmin")
-    omi_rmax  = l.get("omi_rmax")
-    omi_zona  = l.get("omi_zona") or ""
-    hidden_gem = bool(l.get("hidden_gem"))
-    good_value = bool(l.get("good_value"))
-    metro_name = l.get("metro_nearest_name") or ""
-    metro_min  = l.get("metro_walk_min")
-    metro_dist = l.get("metro_nearest_dist_m")
-    comps_med  = l.get("comps_median")
-    comps_n    = l.get("comps_n") or 0
+    url   = _e(l.get("url") or DASHBOARD_URL)
+    zone  = l.get("neighbourhood") or ""
+    street = _street(l)
+    img   = _img(l)
+    total, unit, cost_html, _ = _money(l)
+    vs_html, _ = _vs_nearby(l)
 
-    # Style tokens
-    sc_bg, sc_col, sc_border = _score_style(score)
-    fb_bg, fb_col            = _fascia_style(fascia)
-    source_lbl = {"idealista": "Idealista", "subito": "Subito.it", "casait": "Casa.it"}.get(source, "Immobiliare.it")
+    photo = ""
+    if img:
+        photo = (f'<tr><td bgcolor="#F2EFE9" style="padding:0;background-color:#F2EFE9;border-radius:13px 13px 0 0;">'
+                 f'<a href="{url}" target="_blank" style="display:block;text-decoration:none;">'
+                 f'<img src="{_e(img)}" width="558" alt="Photo: {_e(", ".join(x for x in (zone, street) if x))}" '
+                 f'style="display:block;width:100%;max-width:100%;height:auto;border:0;border-radius:13px 13px 0 0;'
+                 f'font-size:14px;line-height:20px;color:{_SEC};"></a></td></tr>')
 
-    # ── Photo section ─────────────────────────────────────────────────────────
-    gem_chip = ""
-    if hidden_gem:
-        gem_chip = (
-            '<div style="position:absolute;top:12px;left:12px;display:inline-block;'
-            'background:rgba(255,255,255,0.96);border-radius:999px;'
-            'padding:5px 11px 5px 8px;font-size:11px;font-weight:700;color:#2A7A5A;'
-            'box-shadow:0 2px 8px rgba(0,0,0,0.18);white-space:nowrap">'
-            '✦ Hidden Gem</div>'
-        )
-    elif good_value:
-        gem_chip = (
-            '<div style="position:absolute;top:12px;left:12px;display:inline-block;'
-            'background:rgba(255,255,255,0.96);border-radius:999px;'
-            'padding:5px 11px 5px 8px;font-size:11px;font-weight:700;color:#B85C00;'
-            'box-shadow:0 2px 8px rgba(0,0,0,0.18);white-space:nowrap">'
-            'Great Value</div>'
-        )
+    kick = []
+    if "parquet" in _text(l):          # one of the user's must-haves; the sort puts these first
+        kick.append(("Parquet", _GOOD))
+    if l.get("hidden_gem"):
+        kick.append(("Hidden gem", _GEM))
+    elif l.get("good_value"):
+        kick.append(("Great value", _GOOD))
+    was, now = l.get("relisted_from_rent") or 0, l.get("rent_mo") or 0
+    if was > now > 0 and round((was - now) / was * 100) >= 1:
+        kick.append((f"Price cut −{round((was - now) / was * 100)}%", _GOOD))
+    if len(kick) < 2 and (l.get("agency_type") == "user" or l.get("source") == "subito"):
+        kick.append(("Private landlord", _GOOD))
+    kicker = ""
+    if kick:
+        kicker = (f'<div style="font-size:12px;line-height:16px;font-weight:700;letter-spacing:0.6px;'
+                  f'text-transform:uppercase;padding-bottom:6px;">'
+                  + f'<span style="color:{_DOT};">&nbsp;· </span>'.join(f'<span style="color:{c};">{_e(t)}</span>' for t, c in kick[:2])
+                  + '</div>')
 
-    if thumbnail:
-        photo_section = (
-            f'<div style="position:relative;overflow:hidden">'
-            f'<img src="{thumbnail}" alt="" width="100%"'
-            f' style="display:block;width:100%;height:190px;object-fit:cover">'
-            f'{gem_chip}'
-            f'</div>'
-        )
+    money_line = cost_html + (f"&nbsp;· {vs_html}" if vs_html else "")
+    if street and street.lower() != zone.lower():
+        place = (f'<span style="color:{_INK};font-weight:600;">{_e(zone)}</span>&nbsp;· {_nb(street)}' if zone
+                 else f'<span style="color:{_INK};font-weight:600;">{_nb(street)}</span>')
     else:
-        # No photo: show gem chip as a pill in the header area instead
-        photo_section = '<div style="height:4px;background:#F5F5F3"></div>'
+        place = f'<span style="color:{_INK};font-weight:600;">{_e(zone)}</span>'
+    metro = ""
+    if l.get("metro_nearest_name") and l.get("metro_walk_min"):
+        metro = (f'<div style="font-size:14px;line-height:20px;color:{_SEC};padding-top:2px;">'
+                 f'{int(l["metro_walk_min"])} min walk to {_e(l["metro_nearest_name"])}</div>')
+    pos, neg = _reasons(l)
+    reasons = ""
+    if pos:
+        reasons += (f'<div style="font-size:14px;line-height:20px;color:{_GOOD};padding-top:8px;">'
+                    f'<span style="font-weight:700;">✓</span>&nbsp; {_e(pos)}</div>')
+    if neg:
+        c = _WARN if neg[1] == "warn" else _BAD
+        reasons += (f'<div style="font-size:14px;line-height:20px;color:{c};padding-top:{2 if pos else 8}px;">'
+                    f'<span style="font-weight:700;">✕</span>&nbsp; {_e(neg[0])}</div>')
+    note = ""
+    if l.get("photo_note_en"):
+        note = (f'<div style="font-size:14px;line-height:20px;color:{_SEC};padding-top:6px;">'
+                f'Photos: {_e(l["photo_note_en"])}</div>')
 
-    # ── Score circle  ─────────────────────────────────────────────────────────
-    # box-sizing:border-box → content height = 48 - 2*3(border) = 42px.
-    # line-height:42px centers the single line of text in that 42px content area.
-    score_circle = (
-        f'<div style="width:48px;height:48px;border-radius:50%;'
-        f'border:3px solid {sc_border};background:{sc_bg};'
-        f'text-align:center;line-height:42px;box-sizing:border-box;'
-        f'font-weight:800;font-size:15px;color:{sc_col};letter-spacing:-0.3px">'
-        f'{score}</div>'
-    )
+    site = _SITES.get(l.get("source") or "", "the site")
+    also = [s for s in l.get("_also_on") or [] if s != l.get("source")]
+    also_cell = (f'<td align="right" style="font-size:13px;line-height:20px;color:{_MUTED};">'
+                 f'also on {_e(", ".join(_SITES.get(s, s) for s in also))}</td>') if also else ""
 
-    # ── Card header: score circle + neighbourhood title ────────────────────────
-    # Layout uses an HTML <table> inside a padded <div> so width:100% is
-    # scoped WITHIN the padding (no box-sizing juggling needed).
-    # Line 1: neighbourhood  [Fascia X]  [Milano · Affitto]
-    # Line 2: address · source
-    subline_text = (address if address and address.lower() != neigh.lower() else "") or ""
-    if subline_text:
-        parts = [p.strip() for p in subline_text.split(",")]
-        while parts and parts[-1].lower() in {"milano", "mi", "milan", "italy", "italia"}:
-            parts.pop()
-        subline_text = ", ".join(parts[:2])   # max 2 segments (street + neighbourhood)
-
-    subline_html = (
-        f'<div style="font-size:11px;color:#6B7280;margin-top:4px">'
-        f'{subline_text + " · " if subline_text else ""}{source_lbl}</div>'
-    ) if (subline_text or source_lbl) else ""
-
-    city_tag = (
-        '<span style="display:inline-block;background:rgba(109,40,217,0.12);color:#6D28D9;'
-        'border-radius:10px;padding:1px 6px;font-size:10px;font-weight:600;'
-        'margin-left:6px;white-space:nowrap;vertical-align:middle">'
-        'Milano · Affitto</span>'
-    )
-    fascia_tag = (
-        f'<span style="display:inline-block;font-size:10px;font-weight:700;'
-        f'background:{fb_bg};color:{fb_col};border-radius:5px;padding:2px 7px;'
-        f'margin-left:6px;white-space:nowrap;vertical-align:middle">'
-        f'Fascia {fascia}</span>'
-    )
-
-    header = (
-        f'<div style="padding:14px 16px 8px">'
-        f'<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%">'
-        f'<tr>'
-        f'<td style="width:52px;padding-right:12px;vertical-align:middle">{score_circle}</td>'
-        f'<td style="vertical-align:middle">'
-        f'<div style="font-size:16px;font-weight:700;color:#111827;line-height:1.4">'
-        f'{neigh}{fascia_tag}{city_tag}</div>'
-        f'{subline_html}'
-        f'</td>'
-        f'</tr>'
-        f'</table>'
-        f'</div>'
-    )
-
-    # ── Price row ─────────────────────────────────────────────────────────────
-    # Line 1: big price + vs-OMI badge (right-aligned) — same <table> trick
-    # Line 2: size + €/m²/mo  (grey, smaller)
-    rent_str  = f"€{_fmt(rent)}" if rent else "–"
-    rent_unit = "/mo" if rent else ""
-
-    vs_html = ""
-    if vs_lbl:
-        v_bg, v_col = _vs_omi_style(vs_pct)
-        vs_html = (
-            f'<span style="display:inline-block;font-size:12px;font-weight:600;'
-            f'background:{v_bg};color:{v_col};border-radius:6px;'
-            f'padding:3px 9px;white-space:nowrap">{vs_lbl}</span>'
-        )
-
-    sub_parts = []
-    if sqm:       sub_parts.append(f"{_fmt(sqm)} m²")
-    if ask_psqm:  sub_parts.append(f"€{ask_psqm:.1f}/m²/mo")
-    if spese:
-        total = (rent or 0) + spese
-        sub_parts.append(f"+ €{_fmt(spese)} fees → €{_fmt(total)}/mo total")
-    sub_line = " · ".join(sub_parts)
-
-    price_row = (
-        f'<div style="padding:0 16px 4px">'
-        f'<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%">'
-        f'<tr>'
-        f'<td style="vertical-align:baseline">'
-        f'<span style="font-size:24px;font-weight:800;color:#111827;letter-spacing:-0.5px">{rent_str}</span>'
-        f'<span style="font-size:13px;color:#6B7280;font-weight:500;margin-left:3px">{rent_unit}</span>'
-        f'</td>'
-        f'<td style="vertical-align:middle;text-align:right">{vs_html}</td>'
-        f'</tr>'
-        f'</table>'
-        f'</div>'
-        + (f'<div style="padding:2px 16px 8px;font-size:12px;color:#6B7280">{sub_line}</div>'
-           if sub_line else '')
-    )
-
-    # ── Facts strip (4 cells matching dashboard) ───────────────────────────────
-    floor_disp = _floor_display(l)
-    elev = l.get("elevator")
-    floor_val  = (("🛗 " if elev is True else "") + floor_disp) if floor_disp else "–"
-    floor_sub  = ("with lift" if elev is True else "no lift" if elev is False else "lift unknown") if floor_disp else "–"
-
-    metro_val  = f"🚇 {metro_name}" if metro_name else "–"
-    metro_sub  = (f"{metro_min} min walk" if metro_min is not None
-                  else f"{int(metro_dist)}m away" if metro_dist is not None
-                  else "not enriched")
-
-    comps_val  = f"€{comps_med}/m²" if comps_med else (f"€{omi_mid}/m²" if omi_mid else "–")
-    comps_sub  = (f"{comps_n} comps median" if comps_med else "OMI median" if omi_mid else "no data")
-
-    def _fact_cell(val, sub, right_border=True):
-        border = f"border-right:1px solid #E8E8E3;" if right_border else ""
-        return (
-            f'<td style="padding:10px 8px;text-align:center;{border}width:25%">'
-            f'<div style="font-size:12px;font-weight:700;color:#111827;line-height:1.2">{val}</div>'
-            f'<div style="font-size:10px;color:#6B7280;margin-top:2px">{sub}</div>'
-            f'</td>'
-        )
-
-    rooms_val = f"{rooms} rooms" if rooms else (f"{_fmt(sqm)} m²" if sqm else "–")
-    cond = (l.get("condition") or "").split(" / ")[0]
-    rooms_sub = cond or (f"{_fmt(sqm)} m²" if sqm and rooms else "–")
-
-    facts_strip = (
-        f'<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%;'
-        f'background:#F5F5F3;border-top:1px solid #E8E8E3;border-bottom:1px solid #E8E8E3;margin-top:10px">'
-        f'<tr>'
-        f'{_fact_cell(rooms_val, rooms_sub)}'
-        f'{_fact_cell(floor_val, floor_sub)}'
-        f'{_fact_cell(metro_val, metro_sub)}'
-        f'{_fact_cell(comps_val, comps_sub, right_border=False)}'
-        f'</tr></table>'
-    )
-
-    # ── Why sentence ──────────────────────────────────────────────────────────
-    why_text, why_pos = _why_sentence(l, omi_mid)
-    if why_text:
-        why_bg  = "#F0FDF4" if why_pos else "#F5F5F3"
-        why_col = "#15803D" if why_pos else "#6B7280"
-        why_block = (
-            f'<div style="padding:0 16px 4px">'
-            f'<div style="font-size:11px;color:{why_col};background:{why_bg};'
-            f'padding:8px 10px;border-radius:8px;line-height:1.5">{why_text}</div>'
-            f'</div>'
-        )
-    else:
-        why_block = ""
-
-    # ── Footer ────────────────────────────────────────────────────────────────
-    omi_note = ""
-    if omi_zona:
-        omi_range = f" · €{omi_rmin}–{omi_rmax}/m²/mo" if omi_rmin and omi_rmax else ""
-        omi_note  = f"OMI {omi_zona}{omi_range}"
-    footer = (
-        f'<div style="padding:8px 16px 16px">'
-        f'<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%">'
-        f'<tr>'
-        f'<td style="vertical-align:middle">'
-        f'<span style="font-size:11px;color:#6B7280">{omi_note}</span>'
-        f'</td>'
-        f'<td style="vertical-align:middle;text-align:right">'
-        f'<a href="{url}"'
-        f' style="display:inline-block;background:#2D6A4F;color:#fff;text-decoration:none;'
-        f'border-radius:6px;padding:7px 18px;font-size:12px;font-weight:700">↗ View listing</a>'
-        f'</td>'
-        f'</tr>'
-        f'</table>'
-        f'</div>'
-    )
-
-    return (
-        f'<div style="background:#FFFFFF;border:1px solid #E8E8E3;border-radius:12px;'
-        f'overflow:hidden;height:100%">'
-        f'{photo_section}'
-        f'{header}'
-        f'{price_row}'
-        f'{facts_strip}'
-        f'{why_block}'
-        f'{footer}'
-        f'</div>'
-    )
+    return f'''<tr><td style="padding:0 0 16px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#FFFFFF" style="background-color:#FFFFFF;border:1px solid #E8E4DE;border-radius:14px;border-collapse:separate;overflow:hidden;">
+  {photo}
+  <tr><td style="padding:14px 16px 2px;">
+    {kicker}
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+      <td valign="top" style="padding-right:12px;">
+        <a href="{url}" target="_blank" style="text-decoration:none;color:{_INK};"><span style="font-size:26px;line-height:32px;font-weight:700;color:{_INK};letter-spacing:-0.4px;">€{_fmt(total)}</span><span style="font-size:14px;line-height:32px;font-weight:500;color:{_SEC};">&nbsp;{unit}</span></a>
+        <div style="font-size:14px;line-height:20px;color:{_SEC};padding-top:1px;">{money_line}</div>
+      </td>
+      <td width="46" valign="top" align="center" style="width:46px;">{_ring(l.get("score_total"))}</td>
+    </tr></table>
+    <div style="font-size:16px;line-height:22px;font-weight:600;color:{_INK};padding-top:10px;">{_facts(l)}</div>
+    <div style="font-size:15px;line-height:21px;color:{_SEC};padding-top:3px;">{place}</div>
+    {metro}{reasons}{note}
+  </td></tr>
+  <tr><td style="padding:10px 16px 0;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:1px solid #EFEBE5;"><tr>
+      <td><a href="{url}" target="_blank" style="display:block;padding:13px 0;font-size:15px;line-height:20px;font-weight:600;color:{_GOOD};text-decoration:none;">Open on {_e(site)}&nbsp;→</a></td>
+      {also_cell}
+    </tr></table>
+  </td></tr>
+</table>
+</td></tr>'''
 
 
-def _build_html(listings: list) -> str:
-    date_str      = datetime.now().strftime("%d %b %Y %H:%M")
-    n             = len(listings)
-    plural        = "s" if n != 1 else ""
-    dashboard_url = DASHBOARD_URL
+def _date_label() -> str:
+    d = datetime.now()
+    return f"{d.strftime('%a')} {d.day} {d.strftime('%b')}"
 
-    # Build 2-column table rows
-    rows = ""
-    for i in range(0, n, 2):
-        left  = _listing_tile(listings[i])
-        right = _listing_tile(listings[i + 1]) if i + 1 < n else ""
-        right_cell = (
-            f'<td style="width:50%;padding:0 0 16px 8px;vertical-align:top">{right}</td>'
-            if right else
-            '<td style="width:50%;padding:0 0 16px 8px;vertical-align:top"></td>'
-        )
-        rows += (
-            f'<tr>'
-            f'<td style="width:50%;padding:0 8px 16px 0;vertical-align:top">{left}</td>'
-            f'{right_cell}'
-            f'</tr>\n'
-        )
 
-    return f"""<!DOCTYPE html>
-<html>
+def _preheader(listings: list, total: int) -> str:
+    l = listings[0]
+    t, unit, _, _ = _money(l)
+    bits = [l.get("neighbourhood"), f"€{_fmt(t)} {unit.removeprefix('/mo ')}",
+            f"{l['rooms']} rooms" if l.get("rooms") else None,
+            f"{_fmt(l['sqm'])} m²" if l.get("sqm") else None,
+            (_floor_display(l) or "").lower() or None]
+    s = "Top today: " + ", ".join(b for b in bits if b)
+    if total > 1:
+        s += f" — and {total - 1} more"
+    return _e(s) + "&#847;&zwnj;&nbsp;" * 12
+
+
+def _build_html(listings: list, total: int | None = None) -> str:
+    total = total or len(listings)
+    rest  = total - len(listings)
+    title = f"{total} new flat{'s' if total != 1 else ''} that fit{'s' if total == 1 else ''} you"
+    sub   = ("The best 6: parquet first, then highest Lume score." if rest > 0
+             else "Parquet first, then highest Lume score.")
+    more  = f"and {rest} more in Lume&nbsp;→" if rest > 0 else "Open Lume&nbsp;→"
+    tiles = "\n".join(_listing_tile(l) for l in listings)
+    return f'''<!DOCTYPE html>
+<html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<meta name="format-detection" content="telephone=no,address=no,email=no,date=no,url=no">
+<title>{_e(title)}</title>
 </head>
-<body style="background:#F5F5F3;color:#111827;margin:0;padding:0">
-<div style="max-width:700px;margin:0 auto;padding:24px;
-            font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif">
-
-  <!-- Lume header — glowing white dot on green panel -->
-  <div style="background:#2A7A5A;border-radius:16px;padding:20px 24px;margin-bottom:20px">
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px">
-      <svg width="28" height="28" viewBox="0 0 28 28" xmlns="http://www.w3.org/2000/svg" style="display:block" aria-hidden="true">
-        <defs>
-          <radialGradient id="lume-glow-email" cx="50%" cy="50%" r="50%">
-            <stop offset="40%" stop-color="white"/>
-            <stop offset="100%" stop-color="white" stop-opacity="0.15"/>
-          </radialGradient>
-        </defs>
-        <circle cx="14" cy="14" r="12" fill="url(#lume-glow-email)"/>
-        <circle cx="14" cy="14" r="6"  fill="white"/>
-      </svg>
-      <div style="font-size:24px;font-weight:700;color:white;letter-spacing:-0.5px">lume</div>
-    </div>
-    <div style="font-size:14px;color:rgba(255,255,255,0.88);line-height:1.5">
-      Lume scanned {n} listing{plural} overnight. Here's what's worth your time today.
-    </div>
-    <div style="margin-top:10px;font-size:12px">
-      <a href="{dashboard_url}/#rentals"
-         style="color:white;text-decoration:underline;opacity:0.85">Open Lume →</a>
-    </div>
-  </div>
-
-  <!-- 2-column grid -->
-  <table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%">
-    {rows}
-  </table>
-
-  <p style="color:#A09990;font-size:12px;margin:24px 0 0;text-align:center;line-height:1.7">
-    <a href="{dashboard_url}/#rentals" style="color:#2A7A5A;text-decoration:none;font-weight:600">Open Lume →</a>
-    <br>Lume · made for honest renters
-  </p>
-</div>
+<body style="margin:0;padding:0;background-color:#F7F5F2;" bgcolor="#F7F5F2">
+<div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;font-size:1px;line-height:1px;color:#F7F5F2;">{_preheader(listings, total)}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#F7F5F2" style="background-color:#F7F5F2;">
+<tr><td align="center" style="padding:16px 12px 32px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:560px;">
+<tr><td style="padding:4px 4px 18px;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+    <td style="font-size:18px;line-height:24px;font-weight:700;color:{_BRAND};letter-spacing:-0.3px;"><span style="display:inline-block;width:12px;height:12px;border-radius:6px;background-color:#E8A23A;vertical-align:middle;margin:-3px 7px 0 0;"></span>lume</td>
+    <td align="right" style="font-size:13px;line-height:24px;color:{_MUTED};">{_date_label()}</td>
+  </tr></table>
+</td></tr>
+<tr><td style="padding:0 4px 6px;"><h1 style="margin:0;font-size:26px;line-height:32px;font-weight:700;color:{_INK};letter-spacing:-0.4px;">{_e(title)}</h1></td></tr>
+<tr><td style="padding:0 4px 4px;font-size:15px;line-height:22px;color:{_SEC};">{sub}</td></tr>
+<tr><td style="padding:0 4px 18px;font-size:13px;line-height:19px;color:{_MUTED};">{_criteria_line()}</td></tr>
+{tiles}
+<tr><td style="padding:4px 0 0;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{_BRAND}" style="background-color:{_BRAND};border-radius:12px;border-collapse:separate;"><tr>
+    <td align="center"><a href="{_e(DASHBOARD_URL)}" target="_blank" style="display:block;padding:15px 16px;font-size:16px;line-height:20px;font-weight:700;color:#FFFFFF;text-decoration:none;text-align:center;">{more}</a></td>
+  </tr></table>
+</td></tr>
+<tr><td align="center" style="padding:24px 8px 0;font-size:13px;line-height:20px;color:{_MUTED};">
+  New flats from Immobiliare.it, Idealista, Casa.it and Subito.it, every morning.<br>
+  Lume&nbsp;· <a href="{_e(DASHBOARD_URL)}" target="_blank" style="color:{_GOOD};text-decoration:underline;">{_e(DASHBOARD_URL.split("://")[-1])}</a>
+</td></tr>
+</table>
+</td></tr>
+</table>
 </body>
-</html>"""
+</html>'''
 
 
-def _build_text(listings: list) -> str:
-    date_str = datetime.now().strftime("%d %b %Y %H:%M")
-    n        = len(listings)
-    lines    = [
-        f"Lume — what's worth a look today ({date_str})",
-        f"Lume scanned {n} listing{'s' if n != 1 else ''} overnight.",
-        f"Open Lume: {DASHBOARD_URL}/#rentals",
-        "",
-    ]
-    for l in listings:
-        rent   = l.get("rent_mo")
-        spese  = l.get("spese_condominiali")
-        neigh  = l.get("neighbourhood") or "?"
-        score  = l.get("score_total", "–")
-        vs     = l.get("vs_omi_label", "")
-        url    = l.get("url", "")
-        sqm    = l.get("sqm")
-        rent_s = f"€{rent:,}/mo" if rent else "–"
-        fee_s  = f" + €{spese:,} fees" if spese else ""
-        lines += [
-            f"  [{score}/100]  {neigh}  —  {rent_s}{fee_s}  ({sqm} m²)",
-            f"           {vs}",
-            f"           {url}",
-            "",
-        ]
+def _criteria_line() -> str:
+    """The saved-search recap: the criteria the flats were picked by."""
+    try:
+        import focus_areas as fa
+        c = fa.criteria()
+    except Exception:
+        c = {}
+    bits = ["Your zones"]
+    if c.get("min_sqm"):
+        bits.append(f"{c['min_sqm']} m²+")
+    if c.get("min_floor"):
+        bits.append(f"{'1st' if c['min_floor'] == 1 else str(c['min_floor']) + 'th'} floor+")
+    if c.get("max_rent"):
+        bits.append(f"up to €{_fmt(c['max_rent'])} all-in")
+    bits.append("no studios")
+    return "&nbsp;· ".join(_nb(b) for b in bits)
+
+
+def _build_text(listings: list, total: int | None = None) -> str:
+    total = total or len(listings)
+    lines = [f"{total} new flat{'s' if total != 1 else ''} that fit{'s' if total == 1 else ''} you · {_date_label()}", ""]
+    for k, l in enumerate(listings, 1):
+        t, unit, _, cost = _money(l)
+        _, vs = _vs_nearby(l)
+        head = f"€{_fmt(t)}{unit} ({cost})" + (f" · {vs}" if vs else "")
+        if l.get("score_total") is not None:
+            head += f" · score {l['score_total']}"
+        facts = [f"{l['rooms']} rooms" if l.get("rooms") else "rooms not stated",
+                 f"{_fmt(l['sqm'])} m²" if l.get("sqm") else "m² not stated",
+                 _floor_display(l) or "floor not stated"]
+        street = _street(l)
+        lines += [f"{k}. {head}",
+                  f"   {' · '.join(facts)}",
+                  f"   {' · '.join(x for x in (l.get('neighbourhood'), street) if x)}",
+                  f"   {l.get('url', '')}", ""]
+    rest = total - len(listings)
+    lines.append(f"and {rest} more in Lume: {DASHBOARD_URL}" if rest > 0 else f"Open Lume: {DASHBOARD_URL}")
     return "\n".join(lines)
 
 
@@ -562,15 +545,17 @@ def send_digest(listings: list, config: dict | None = None):
     if config is None:
         config = load_config()
 
-    # Apply digest-specific filters
-    filtered = apply_digest_filters(listings, config.get("filters", {}))
-    if not filtered:
-        print("  (digest: 0 listings pass digest filters — nothing sent)")
+    # The user's criteria (focus_areas.json); the email_config filters only
+    # when there are none.
+    import focus_areas as _fa
+    matches = fits_you(listings) if _fa.criteria() else apply_digest_filters(listings, config.get("filters", {}))
+    if not matches:
+        print("  (digest: no new flat fits the criteria — nothing sent)")
         return
 
-    n        = len(filtered)
-    date_str = datetime.now().strftime("%d %b %Y")
-    subject  = f"Lume — what's worth a look today ({datetime.now().strftime('%d %b')})"
+    n        = len(matches)
+    filtered = matches[:MAX_TILES]
+    subject  = f"{n} new flat{'s' if n != 1 else ''} that fit{'s' if n == 1 else ''} you · {_date_label()}"
 
     smtp_user = (config.get("smtp_user") or "").strip()
     to_addrs  = [a for a in (config.get("to_addrs") or []) if a]
@@ -581,7 +566,7 @@ def send_digest(listings: list, config: dict | None = None):
         print("\n" + "═" * 62)
         print(f"  DIGEST  {subject}")
         print("═" * 62)
-        print(_build_text(filtered))
+        print(_build_text(filtered, n))
         print("═" * 62 + "\n")
         return
 
@@ -589,8 +574,8 @@ def send_digest(listings: list, config: dict | None = None):
     msg["Subject"] = subject
     msg["From"]    = smtp_user
     msg["To"]      = ", ".join(to_addrs)
-    msg.attach(MIMEText(_build_text(filtered), "plain",  "utf-8"))
-    msg.attach(MIMEText(_build_html(filtered), "html",   "utf-8"))
+    msg.attach(MIMEText(_build_text(filtered, n), "plain",  "utf-8"))
+    msg.attach(MIMEText(_build_html(filtered, n), "html",   "utf-8"))
 
     try:
         with smtplib.SMTP(
