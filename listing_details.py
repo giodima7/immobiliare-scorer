@@ -294,8 +294,9 @@ def _apply_cache(listings: list, cache: dict) -> int:
                 l["is_stale"] = True
                 l["gone_checked"] = e.get("fetched_at")
             continue
+        _apply_page_rent(l, e)
         for k, v in (e.get("fields") or {}).items():
-            if v is None:
+            if v is None or k == "page_rent_mo":
                 continue
             if k in SALE_ONLY_FLAGS:
                 if v and l.get("source") in ("sale", "idealista_sale"):
@@ -328,6 +329,22 @@ def _apply_cache(listings: list, cache: dict) -> int:
                 pass
         n += 1
     return n
+
+
+def _apply_page_rent(l: dict, e: dict) -> None:
+    """The listing page's rent when the page was read after the search last
+    showed the listing and the two differ — a price change our search
+    can't see (above its cap) or hasn't seen yet. rent_from_card keeps what
+    the card said."""
+    pr = (e.get("fields") or {}).get("page_rent_mo")
+    cur = l.get("rent_from_card") or l.get("rent_mo")
+    if (not pr or not cur or l.get("source") not in ("immobiliare", "idealista")
+            or (e.get("fetched_at") or "") <= (l.get("last_seen_date") or "")):
+        return
+    if abs(pr - cur) >= max(10, 0.01 * cur):
+        l["rent_from_card"] = cur
+        l["rent_mo"] = pr
+        l["rent_page_checked"] = e.get("fetched_at")
 
 
 # Same flat on both sites (comps_engine duplicate groups): copy what one copy
@@ -441,6 +458,11 @@ def parse_immobiliare_detail(next_data: dict) -> dict | None:
     props = re_data.get("properties") or [{}]
     prop = (props[0] if isinstance(props, list) else props) or {}
     fields = {k: parsed.get(k) for k in DETAIL_KEYS if parsed.get(k) is not None}
+    # The rent the page asks now: the search card can be days old, or gone
+    # from our search altogether (2026-12-13: Via Mantova 17 at EUR 1,050 on
+    # the card, EUR 3,100 on the page — above the search's EUR 3,000 cap).
+    if parsed.get("rent_mo"):
+        fields["page_rent_mo"] = parsed["rent_mo"]
     fields["contract_type"] = _contract_type(re_data.get("contractValue"))
     fields["availability"] = (str(prop.get("availability")).strip().lower()
                               if prop.get("availability") else None)
@@ -479,6 +501,8 @@ _IDEALISTA_ENERGY = {str(i): c for i, c in enumerate("ABCDEFG", start=1)}
 
 _IDEALISTA_EXTRACT_JS = r"""JSON.stringify({
   title: document.title || '',
+  // "1.200 €/mese" — the rent the page asks now (the search card can be old).
+  price: ((document.querySelector('.info-data-price') || {}).innerText || '').replace(/\s+/g, ' ').trim().slice(0, 60),
   head: (document.body ? document.body.innerText : '').slice(0, 4000),
   features: Array.from(document.querySelectorAll('.details-property_features li')).map(e => e.innerText.trim()),
   energy: (document.querySelector('.details-property_features [class*="icon-energy-"]') || {}).className || '',
@@ -533,6 +557,10 @@ def parse_idealista_detail(page: dict) -> dict:
     text = " | ".join(feats)
     comment = page.get("comment") or ""
     out: dict = {}
+
+    m = re.search(r"(\d{1,3}(?:\.\d{3})*|\d+)\s*€\s*/\s*mese", page.get("price") or "")
+    if m:
+        out["page_rent_mo"] = int(m.group(1).replace(".", ""))
 
     adv, box = page.get("advertiser") or "", page.get("contactBox") or ""
     if re.match(r"privat", adv, re.I) or (not adv and re.search(r"\bprivato\b", box, re.I)):
@@ -653,6 +681,7 @@ def build_queue(source: str, cache: dict | None = None,
         in_focus, tier_rank = (lambda l: False), (lambda l: 2)
     today = date.today()
     focus, suspect, top, deals, new, rest, adv = [], [], [], [], [], [], []
+    missed = []
     for l in rows:
         if (l.get("source") or "immobiliare") != source:
             continue
@@ -661,6 +690,13 @@ def build_queue(source: str, cache: dict | None = None,
         lid = str(l.get("id"))
         entry = cache.get(lid) or {}
         f = entry.get("fields") or {}
+        # In the user's zones but not in the last complete sweep of its area:
+        # removed, or its price changed (above our search's cap). Its page
+        # says which — read once after the miss, zone A then B (2026-12-13).
+        if (l.get("missed_sweeps") and l.get("source") in ("immobiliare", "idealista") and in_focus(l)
+                and (entry.get("fetched_at") or "") <= (l.get("last_seen_date") or "")):
+            missed.append(((tier_rank(l), -(l.get("score_total") or 0)), (lid, l["url"])))
+            continue
         # A suspect price read before the room-let check: most likely a room
         # in a shared flat — read again first (~160 pages).
         if entry and not entry.get("gone") and l.get("price_suspect") and not f.get("room_checked"):
@@ -709,7 +745,8 @@ def build_queue(source: str, cache: dict | None = None,
         # Read again when read before the nuda proprietà / auction check.
         if not entry.get("gone") and not (f.get("costs_read") and f.get("nuda_checked")):
             sales.append((-(l.get("score_total") or 0), (str(l["id"]), l["url"])))
-    return ([i for _, i in sorted(suspect)] + [i for _, i in sorted(focus)] + [i for _, i in sorted(sales)]
+    return ([i for _, i in sorted(missed)] + [i for _, i in sorted(suspect)] + [i for _, i in sorted(focus)]
+            + [i for _, i in sorted(sales)]
             + [i for _, i in sorted(top)] + [i for _, i in sorted(deals)] + [i for _, i in sorted(adv)]
             + [i for _, i in sorted(new)] + [i for _, i in sorted(rest)])
 

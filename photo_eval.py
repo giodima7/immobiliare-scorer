@@ -345,7 +345,9 @@ def _fetch(url: str) -> bytes | None:
     for u in tries:
         req = urllib.request.Request(u, headers={"User-Agent": UA, "Referer": referer})
         try:
-            with urllib.request.urlopen(req, timeout=20) as r:
+            # 8 s, not 20: on 2026-12-13 slow Idealista photos made one
+            # reading take 64 min and the Idealista slot wait 41 min.
+            with urllib.request.urlopen(req, timeout=8) as r:
                 return r.read()
         except Exception:
             time.sleep(0.5)
@@ -456,8 +458,8 @@ def _build_sheets(item: dict, force: bool = False) -> int:
             shown += len(chunk)
             continue
         got = build_sheet(chunk, dest, k * PER_SHEET + 1)
-        if not got:                      # nothing downloaded: leave no empty sheet behind
-            continue
+        if not got:                      # nothing downloaded: leave no empty sheet behind,
+            break                        # and don't wait on the rest of a failing gallery
         shown += got
         made += 1
     plan = plan_path(item)
@@ -476,10 +478,17 @@ def _drop_sheets(item: dict) -> None:
 
 
 def cmd_sheets(args) -> None:
+    """Build the queue's sheets; with args.deadline (epoch seconds) stop
+    there — the listings left wait for the next reading (cmd_run reads only
+    the ready ones), so a slow photo host can't hold a scanner's slot."""
     queue = json.loads(QUEUE.read_text())
     SHEETS.mkdir(parents=True, exist_ok=True)
     made = 0
+    deadline = getattr(args, "deadline", None)
     for i, item in enumerate(queue, 1):
+        if deadline and time.time() > deadline:
+            print(f"  sheets: time's up after {i - 1}/{len(queue)} — the rest next time")
+            break
         made += _build_sheets(item, args.force)
         if i % 10 == 0:
             print(f"  {i}/{len(queue)}")
@@ -774,6 +783,9 @@ def cmd_report(args) -> None:
 
 # ── Nightly ──────────────────────────────────────────────────────────────────
 NIGHTLY_MAX = 40        # listings per call (5 claude calls; ~2k tokens each)
+# The daemons read photos between slots: at most this long downloading them
+# (2026-12-13: 64 min for 10 Idealista listings delayed the slot by 41 min).
+SHEETS_MAX_SEC = 600
 # Listings read per day, all callers together: claude -p draws on the user's
 # weekly plan (2026-10-25: 40 % of the week used, "split it up"). New and
 # changed listings come first (cmd_select), re-reads after.
@@ -862,7 +874,7 @@ def nightly(log=print, limit: int = NIGHTLY_MAX) -> int:
         if not queue:
             return 0
         QUEUE.write_text(json.dumps(queue[:limit], ensure_ascii=False, indent=1))
-        cmd_sheets(types.SimpleNamespace(force=False))
+        cmd_sheets(types.SimpleNamespace(force=False, deadline=time.time() + SHEETS_MAX_SEC))
         cmd_run(types.SimpleNamespace(model="sonnet", batch=8, limit=limit, effort="low"))
         stored = len(load_results()) - before
         log(f"[photos] read {stored} listing(s)")

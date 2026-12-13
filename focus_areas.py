@@ -3,8 +3,8 @@ get their listing page (costs) and photos read before everything else
 (listing_details.build_queue, photo_eval.cmd_select).
 
 Two tiers since 2026-12-13 ("core" in the file): zone A is within a few
-minutes on foot of the places the user loves most (Corso Genova, Crocetta,
-Porta Romana at Via Crema/Piacenza); zone B is the rest of the areas. Both
+minutes on foot of the places the user loves most (Corso Genova at Via
+Conca del Naviglio, Crocetta, Porta Romana at Via Crema/Piacenza); zone B is the rest of the areas. Both
 are "in focus"; A goes first."""
 from __future__ import annotations
 
