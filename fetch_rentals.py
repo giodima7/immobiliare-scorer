@@ -1894,12 +1894,13 @@ def record_sweeps(source: str, active_slugs: list, completed_slugs: list,
 PRIORITY_RETRY_SEC = 2 * 3600
 
 
-def priority_areas(source: str) -> set:
-    """The scan areas holding the user's focus areas, spelled the way the
-    slots name them: listings carry the slug the site redirected to
-    (Immobiliare navigli → navigli-darsena), the slots the one they asked for."""
+def priority_areas(source: str, only_a: bool = False) -> set:
+    """The scan areas holding the user's focus areas (zone A only with
+    only_a), spelled the way the slots name them: listings carry the slug
+    the site redirected to (Immobiliare navigli → navigli-darsena), the
+    slots the one they asked for."""
     from focus_areas import priority_slugs
-    pri = set(priority_slugs(source))
+    pri = set(priority_slugs(source, only_a=only_a))
     if source == "immobiliare":
         pri |= {resolve_immobiliare_slug(s) for s in pri}
     return pri
@@ -1909,7 +1910,8 @@ def next_slot_area(source: str, area_slugs: list) -> str:
     """The area swept (or, after a failed try, tried) longest ago — the
     areas holding the user's focus areas first, each time the window opens
     (focus_areas.priority_slugs: Corso Genova, Porta Romana, Crocetta,
-    Guastalla, Missori, Solari since 2026-10-30).
+    Guastalla, Missori, Solari since 2026-10-30), those holding zone A
+    before the others (2026-12-13).
 
     A priority area stays due until it is read in full (2026-12-13, the
     user: "almeno una volta al giorno"): a try that broke off no longer
@@ -1942,7 +1944,10 @@ def next_slot_area(source: str, area_slugs: list) -> str:
                and (opened is None or swept(s) < opened.timestamp())
                and now - tried(s) >= PRIORITY_RETRY_SEC]
         if due:
-            return min(sorted(due), key=last)
+            # Zone A first (2026-12-13: within 7 min on foot of Corso
+            # Genova, Crocetta, Porta Romana), then the rest.
+            core = priority_areas(source, only_a=True)
+            return min(sorted(due), key=lambda s: (s not in core, last(s)))
     except Exception:
         pass
     return min(sorted(area_slugs), key=last)

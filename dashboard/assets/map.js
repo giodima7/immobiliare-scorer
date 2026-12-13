@@ -83,6 +83,7 @@ function _createMapPopup(l) {
         <div style="min-width:0">
           <div class="map-popup-title">${escapeHtml(nb)}</div>
           ${sub ? `<div class="map-popup-sub">${escapeHtml(sub)}</div>` : ''}
+          ${_zoneMarkHtml(l) ? `<div class="map-popup-sub">${_zoneMarkHtml(l)}</div>` : ''}
         </div>
       </div>
       <div class="map-popup-price">${sale

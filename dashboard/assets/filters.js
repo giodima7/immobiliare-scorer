@@ -151,7 +151,7 @@ function renderMustGrid(container, counts, active = new Set(rentMustActive()), m
 function rentActiveFilterChips(f) {
   const chips = [];
   const add = (key, label) => chips.push({ key, label });
-  if (f.myZones) add('myZones', t('mz.label'));
+  if (f.myZones) add('myZones', t(f.myZones === 'a' ? 'mz.chip_a' : 'mz.chip_ab'));
   if (f.areas && f.areas.length) add('areas', f.areas.length > 2 ? `${f.areas.slice(0, 2).join(', ')} +${f.areas.length - 2}` : f.areas.join(', '));
   if (f.maxRent)   add('maxRent', t('chip.max_rent', { n: fmt(f.maxRent) }));
   if (f.minRooms)  add('minRooms', t('chip.min_rooms', { n: f.minRooms }));
@@ -180,9 +180,8 @@ function renderRentFilterExtras(f, shown) {
     if (sel && typeof rentSortKey !== 'undefined' && sel.value !== rentSortKey) sel.value = rentSortKey;
   });
   document.querySelectorAll('.seg .seg-btn').forEach(b => b.setAttribute('aria-pressed', String(b.classList.contains('active'))));
-  const mz = document.getElementById('rMyZones');
-  if (mz) { mz.setAttribute('aria-pressed', String(!!f.myZones)); mz.classList.toggle('on', !!f.myZones); }
-  const dmz = document.getElementById('dMyZones'); if (dmz) dmz.checked = !!f.myZones;
+  syncZoneScopeUi(f.myZones, 'rMyZones', 'rZoneA');
+  syncZoneScopeUi(f.myZones, 'dMyZones', 'dZoneA');
   const counts = rentMustCounts(f);
   renderMustGrid(document.getElementById('rMustGrid'), counts);
   renderMustGrid(document.getElementById('dMustGrid'), counts);
@@ -238,7 +237,7 @@ function clearRentFilter(key) {
       if (typeof filterAreaMsd !== 'undefined' && filterAreaMsd) filterAreaMsd.clear();
       rentSelectedAreas = [];
       break;
-    case 'myZones':  el('rMyZones')?.setAttribute('aria-pressed', 'false'); break;
+    case 'myZones':  rentZoneScope = ''; break;
     case 'maxRent':  el('rMaxRent').value = ''; break;
     case 'minRooms': el('rMinRooms').value = ''; break;
     case 'minSqm':   el('rMinSqm').value = ''; break;
@@ -284,15 +283,52 @@ function toggleRentPanel(which) {
 // not by the site's neighbourhood names (2026-10-31: "Cadore up to Piazzale
 // Libia, not as far as Lodi TIBB" is no neighbourhood).
 let MY_ZONES = null;               // [{name, center, radius_m, polygon}] once loaded
+// Zone A (2026-12-13): within walk_min minutes on foot of a heart — Corso
+// Genova, Crocetta, Porta Romana at Via Crema/Piacenza. The rest of
+// MY_ZONES is zone B. Same rule as focus_areas.py walk()/tier().
+let MY_CORE = null;                // {walk_min, detour, m_per_min, hearts: [{name, point | line}]}
 
 async function loadMyZones() {
   if (MY_ZONES) return MY_ZONES;
   try {
     const r = await fetch('focus_areas.json', { cache: 'no-cache' });
-    MY_ZONES = r.ok ? ((await r.json()).areas || []) : [];
+    const d = r.ok ? await r.json() : {};
+    MY_ZONES = d.areas || [];
+    MY_CORE = d.core || null;
   } catch { MY_ZONES = []; }
   if (!MY_ZONES.length) console.warn('My zones: focus_areas.json not available');
   return MY_ZONES;
+}
+
+// Metres from p to the segment a–b (a street), flat-earth.
+function _distLineM(p, a, b) {
+  const k = Math.cos(a[0] * Math.PI / 180);
+  const [ax, ay, bx, by, px, py] = [a[1] * k, a[0], b[1] * k, b[0], p[1] * k, p[0]];
+  const dx = bx - ax, dy = by - ay, d2 = dx * dx + dy * dy;
+  const t = d2 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / d2)) : 0;
+  return _km(p, [ay + t * dy, (ax + t * dx) / k]) * 1000;
+}
+
+// {min, heart} — minutes on foot to the nearest heart — or null.
+function zoneWalk(l) {
+  if (!MY_CORE || !(MY_CORE.hearts || []).length) return null;
+  const lat = +l.latitude, lng = +l.longitude;
+  if (!lat || !lng) return null;
+  let best = null;
+  for (const h of MY_CORE.hearts) {
+    const m = h.line ? _distLineM([lat, lng], h.line[0], h.line[h.line.length - 1])
+      : h.point ? _km([lat, lng], h.point) * 1000 : null;
+    if (m != null && (!best || m < best.m)) best = { m, heart: h.name || '' };
+  }
+  if (!best) return null;
+  return { min: best.m * (MY_CORE.detour || 1.3) / (MY_CORE.m_per_min || 80), heart: best.heart };
+}
+
+// 'A' | 'B' | null.
+function zoneTier(l) {
+  const w = zoneWalk(l);
+  if (w && w.min <= (MY_CORE.walk_min || 0)) return 'A';
+  return _inDrawnZones(l) ? 'B' : null;
 }
 
 function _inPolygon(lat, lng, poly) {
@@ -304,15 +340,39 @@ function _inPolygon(lat, lng, poly) {
   return inside;
 }
 
-// In one of the zones. Before the file has loaded — or when it couldn't be
-// read — everything passes (it emptied the grid: "0 flats", 2026-10-31).
-function inMyZones(l) {
-  if (!MY_ZONES || !MY_ZONES.length) return true;
+function _inDrawnZones(l) {
   const lat = +l.latitude, lng = +l.longitude;
-  if (!lat || !lng) return false;
+  if (!lat || !lng || !MY_ZONES) return false;
   return MY_ZONES.some(z => (z.polygon && _inPolygon(lat, lng, z.polygon))
     || (z.center && z.radius_m && _km([lat, lng], z.center) * 1000 <= z.radius_m));
 }
+
+// In one of the zones — zone A or B, or zone A only. Before the file has
+// loaded — or when it couldn't be read — everything passes (it emptied the
+// grid: "0 flats", 2026-10-31); without hearts, "A only" is A + B.
+function inMyZones(l, onlyA = false) {
+  if (!MY_ZONES || !MY_ZONES.length) return true;
+  const tier = zoneTier(l);
+  return onlyA && MY_CORE && (MY_CORE.hearts || []).length ? tier === 'A' : tier != null;
+}
+
+// "My zones" scope: '' off · 'ab' zone A + zone B · 'a' zone A only. Saved
+// state from before 2026-12-13 stored true / false.
+function zoneScopeOf(v) { return v === true ? 'ab' : (v === 'a' || v === 'ab') ? v : ''; }
+// "My zones" switches it all; "A only" narrows it, turning it on from off.
+function nextZoneScope(cur, which) {
+  if (which === 'mz') return cur ? '' : 'ab';
+  return cur === 'a' ? 'ab' : 'a';
+}
+function syncZoneScopeUi(scope, mzId, aId) {
+  const mz = document.getElementById(mzId), a = document.getElementById(aId);
+  if (mz) { mz.setAttribute('aria-pressed', String(!!scope)); mz.classList.toggle('on', !!scope); }
+  if (a)  { a.setAttribute('aria-pressed', String(scope === 'a')); a.classList.toggle('on', scope === 'a'); }
+}
+function inZoneScope(l, scope) {
+  return !scope || inMyZones(l, scope === 'a');
+}
+let rentZoneScope = '';            // Rentals (and the Map on rentals)
 
 // ── Saved searches ────────────────────────────────────────────────────────────
 // A name and the filters of Rentals or For sale, kept like the saved

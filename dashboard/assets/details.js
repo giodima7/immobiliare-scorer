@@ -544,6 +544,7 @@ function _lmSummaryHtml(l, kind) {
     ${hist ? `<div class="lm-sum-hist">${esc(hist)}</div>` : ''}
     ${_factsHtml(l)}
     ${own}
+    ${_zoneMarkHtml(l) ? `<div class="lm-sum-zone">${_zoneMarkHtml(l)}</div>` : ''}
     ${_metroFootHtml(l) ? `<div class="lm-sum-metro">${_metroFootHtml(l)}</div>` : ''}
   </div>`;
 }

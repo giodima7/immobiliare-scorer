@@ -94,6 +94,42 @@
       ]
     }
   ],
+  "core": {
+    "_doc": "Zone A (2026-12-13, the user: \"a 5 min max dalle zone che mi piacciono di più, corso genova, crocetta, porta romana\"; 7 min from the hearts ≈ 5 min from the zones). A flat within walk_min minutes on foot of a heart is zone A; the rest of the areas above is zone B — still shown, marked B. Minutes = straight-line metres × detour / m_per_min. A heart is a point or a line (a street).",
+    "walk_min": 7,
+    "detour": 1.3,
+    "m_per_min": 80,
+    "hearts": [
+      {
+        "name": "Corso Genova",
+        "line": [
+          [
+            45.4594,
+            9.1778
+          ],
+          [
+            45.4542,
+            9.1718
+          ]
+        ]
+      },
+      {
+        "name": "Crocetta",
+        "point": [
+          45.4562,
+          9.1953
+        ]
+      },
+      {
+        "name": "Via Crema",
+        "point": [
+          45.449,
+          9.2035
+        ],
+        "_doc": "Porta Romana at Via Crema / Via Piacenza, the part the user prefers (2026-10-31). Named Via Crema on cards: \"Porta Romana\" is already the site's zone and the M3 stop on the same card."
+      }
+    ]
+  },
   "criteria": {
     "_doc": "The flats the user would live in (2026-10-31): in a focus area, at least min_sqm, floor >= min_floor (unknown passes), within budget (rentals all-in, sales price). photo_eval reads their photos before everything else when the reading doesn't say the floors or the living room yet.",
     "min_sqm": 60,

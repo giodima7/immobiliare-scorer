@@ -129,9 +129,11 @@ def next_zone(state: dict) -> tuple[str, int]:
         from focus_areas import priority_slugs
         opened = scan_window.opened_at()
         focus = set(FOCUS_ZONES) | {s.removeprefix("casait-") for s in priority_slugs(SOURCE, min_n=3)}
+        core = {s.removeprefix("casait-") for s in priority_slugs(SOURCE, min_n=3, only_a=True)}
         due = [z for z in ZONES if z in focus and (opened is None or swept.get(z, 0) < opened.timestamp())]
         if due:
-            z = cur["zone"] if cur.get("zone") in due else min(due, key=lambda z: swept.get(z, 0))
+            # Zone A first (2026-12-13), then the zone swept longest ago.
+            z = cur["zone"] if cur.get("zone") in due else min(due, key=lambda z: (z not in core, swept.get(z, 0)))
             return z, int(cur.get("page") or 1) if z == cur.get("zone") else 1
     except Exception:
         pass
@@ -558,14 +560,14 @@ def run_casait(args=None, log=print) -> dict:
 
 def _detail_queue(pool: list, cache: dict) -> list:
     """[(id, url)] of kept Casa.it listings whose page wasn't read: the
-    user's zones first, then best score."""
+    user's zones first (zone A, then B), then best score."""
     try:
-        from focus_areas import in_focus
+        from focus_areas import tier_rank
     except Exception:
-        in_focus = lambda l: False
+        tier_rank = lambda l: 2
     todo = [l for l in pool if l.get("source") == SOURCE and not l.get("is_stale")
             and not l.get("excluded") and l.get("url") and str(l["id"]) not in cache]
-    todo.sort(key=lambda l: (not in_focus(l), -(l.get("score_total") or 0)))
+    todo.sort(key=lambda l: (tier_rank(l), -(l.get("score_total") or 0)))   # zone A, B, the rest
     return [(str(l["id"]), l["url"]) for l in todo[:DETAILS_PER_PASS]]
 
 
