@@ -1359,7 +1359,8 @@ def _rescore_after_feedback() -> None:
 @app.route("/api/photo-feedback", methods=["GET", "POST"])
 def api_photo_feedback():
     """The user's verdicts on listings' photos (Details → "Tu cosa ne
-    pensi?"). POST {"id", "deal": confirms|doubt|contradicts|null, "note"}:
+    pensi?"). POST {"id", "deal": confirms|doubt|contradicts|null, "note",
+    "grade", "casa_vera": yes|almost|no|null}:
     stored in photo_feedback_milano.json (photo_eval.save_feedback), applied
     to that listing's row at once (scoring.apply_photo_verdict — theirs wins
     over Sonnet's) and taught to the next readings (photo_eval.calibration_text)."""
@@ -1379,7 +1380,8 @@ def api_photo_feedback():
             row = next((l for l in rows if str(l.get("id")) == lid), None)
             if row is None:
                 continue
-            entry = _pe.save_feedback(row, body.get("deal"), body.get("note") or "", body.get("grade"))
+            entry = _pe.save_feedback(row, body.get("deal"), body.get("note") or "", body.get("grade"),
+                                      body.get("casa_vera"))
             import scoring as _sc
             cap = _sc._load_settings().get("photo_contradicts_cap", 69)
             _st = _sc._load_settings()

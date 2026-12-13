@@ -4288,6 +4288,10 @@ body:has(#savedView.is-picking:not([hidden])) .lume-toast { bottom: calc(96px + 
 .zone-mark.zone-a b { color: var(--green-ink); }
 .zone-mark .fact-unk { vertical-align: -2px; }
 .place-private { white-space: nowrap; font-weight: 600; color: var(--green-ink); }
+/* "Casa vera" on the card's place line (cards.js _casaVeraHtml). */
+.casa-vera { white-space: nowrap; font-weight: 600; }
+.casa-vera.cv-yes { color: var(--green-ink); }
+.casa-vera.cv-almost { color: var(--text-secondary); }
 /* Details summary: the card's line, one step larger. */
 .lm-sum-zone { font-size: var(--text-md); color: var(--text-secondary); margin-top: 2px; }
 /* "My zones" (2026-12-13): the switch and "A only" joined into one group. */

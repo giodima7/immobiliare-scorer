@@ -2218,7 +2218,11 @@ def load_photo_evals() -> dict:
     except Exception:
         feedback = {}
     for lid, fb in feedback.items():
+        if fb.get("casa_vera") and lid in evals:
+            evals[lid] = {**evals[lid], "casa_vera_user": fb["casa_vera"]}
         if not fb.get("deal"):
+            if fb.get("casa_vera") and lid not in evals:
+                evals[lid] = {"casa_vera_user": fb["casa_vera"], "fingerprint": fb.get("fingerprint")}
             continue
         base = evals.get(lid) or {}
         evals[lid] = {**base, "deal_check": fb["deal"], "confidence": "high",
@@ -2275,6 +2279,39 @@ PHOTO_TAG_POINTS = {
 TERRACE_POINTS = 4
 
 
+# "Casa vera" (2026-12-13): what the user means by a real home — "un bel
+# parquet, un salotto spazioso con grandi finestre, una camera da letto bella
+# e giusta, armadi grandi, il bagno bello, un ingresso". Their verdict on 6
+# flats: the living room comes first, and a sofa facing the kitchen (units or
+# dining table in the living room) is a no however big the room. Computed
+# from the reading's "living" checklist (rubric 7), not asked as one grade:
+# a 1–5 "home" grade gave 4 to nearly everything. On the user's 6 + the
+# model flat (Conca del Naviglio 132342690) this matched every verdict.
+CASA_VERA_NO_FLAGS = {"no_living_room", "no_bedroom", "attic", "student_layout", "tiny_kitchen",
+                      "basement", "works_needed", "damp"}
+
+
+def casa_vera(r: dict) -> str | None:
+    """"yes" / "almost" / "no" from a rubric-7 reading; None before it."""
+    lv = r.get("living") or {}
+    if not lv.get("kitchen"):
+        return None
+    if lv["kitchen"] == "in_living" or lv.get("size") == "small":
+        return "no"
+    if set(r.get("red_flags") or []) & CASA_VERA_NO_FLAGS or (r.get("grade") or 0) < 6:
+        return "no"
+    tags = set(r.get("tags") or [])
+    floor = lv.get("floor")
+    pts = {"generous": 2}.get(lv.get("size"), 0)
+    pts += {"parquet": 2, "laminate": 1, "other": 0.5, "tiles": -1, "terrazzo": -1, "marble": -1}.get(floor, 0)
+    pts += {"big": 1, "narrow": -1}.get(lv.get("windows"), 0)
+    pts += 1 if "bathroom_window" in tags else (-1.5 if "windowless_bathroom" in tags else 0)
+    pts += (0.5 if r.get("entrance") else 0) + (0.5 if r.get("wardrobes") == "large" else 0)
+    if lv.get("size") == "generous" and pts >= 4.5:
+        return "yes"
+    return "almost" if pts >= 2.5 else "no"
+
+
 def photo_tag_points(r: dict, cap: float = 15) -> float | None:
     """A reading's tag points (None before rubric v5 / no tags)."""
     tags = r.get("tags")
@@ -2282,6 +2319,19 @@ def photo_tag_points(r: dict, cap: float = 15) -> float | None:
         return None
     pts = sum(PHOTO_TAG_POINTS.get(k, 0) for k in tags) + (TERRACE_POINTS if (r.get("features") or {}).get("terrace") else 0)
     return max(-cap, min(cap, pts))
+
+
+def _photo_features(r: dict) -> dict | None:
+    """The reading's features plus, from rubric 7, the living-room checklist
+    and the casa vera verdict — inside photo_features, a JSON column online
+    already, so no Supabase migration."""
+    f = dict(r.get("features") or {})
+    if r.get("living"):
+        f.update(living=r["living"], entrance=r.get("entrance"), wardrobes=r.get("wardrobes"),
+                 casa_vera=casa_vera(r))
+    if r.get("casa_vera_user"):                  # the user's own verdict wins
+        f.update(casa_vera=r["casa_vera_user"], casa_vera_by_user=True)
+    return f or None
 
 
 def apply_photo_verdict(l: dict, evals: dict, cap: int, grade_max: float = 4,
@@ -2326,7 +2376,7 @@ def apply_photo_verdict(l: dict, evals: dict, cap: int, grade_max: float = 4,
         "photo_sonnet_deal": r.get("sonnet_deal") if r.get("by_user") else None,
         "photo_grade": r.get("grade"),
         "photo_bedrooms": r.get("bedrooms"),
-        "photo_features": r.get("features") or None,
+        "photo_features": _photo_features(r),
         "photo_tags": r.get("tags") or None,
     })
     # Bedrooms the site doesn't state: Sonnet's count from photos, plan and

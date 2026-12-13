@@ -85,6 +85,23 @@ Fields, one object per listing, in the order given:
     "floors": "parquet" | "tiles" | "marble" | "terrazzo" | "other" | null,
     "view": "open" | "street" | "courtyard" | "wall" | null
   },
+  "living": {                           // the living room, as the person who'd live there sees it
+    "kitchen": "own_room" | "apart" | "in_living" | null,
+        // own_room: the kitchen is a separate room (a door or a wall between);
+        // apart: same open space, but the kitchen has its own zone — at the far
+        // end behind a counter, peninsula, bar or half wall, or in a nook or an
+        // L — and the sofas and TV look AWAY from it (the kitchen is behind or
+        // beside the sitting area, the sitting area faces the windows or the TV);
+        // in_living: the kitchen units run along a wall of the living room with
+        // the sofa or the TV facing them, or the dining table stands in the middle
+        // between the sofa/TV and the kitchen — the sofa "looks at the kitchen".
+        //   A big room doesn't change this: what matters is where the sofa looks.
+    "size": "generous" | "normal" | "small" | null,   // the sitting area itself, not the whole open space
+    "floor": "parquet" | "laminate" | "tiles" | "terrazzo" | "marble" | "other" | null,  // the living room's floor
+    "windows": "big" | "normal" | "narrow" | null      // big: tall French windows or several wide ones
+  },
+  "entrance": true | false | null,      // an entrance hall or corridor (the front door doesn't open into the living room)
+  "wardrobes": "large" | "normal" | "none" | null,    // in the bedroom: built-in or full-height wardrobes = large
   "tags": [ up to 8 of these, only what the photos, plan or description clearly
             show — what an estate agent or surveyor would point out:
      space:      "big_living", "big_bedroom", "big_kitchen", "night_zone_apart",
