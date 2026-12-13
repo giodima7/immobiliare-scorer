@@ -36,6 +36,7 @@ function isRinghiera(l) {
 }
 
 const RENT_MUSTS = [
+  { key: 'casa_vera', icon: 'home',            value: l => { const v = l.photo_features?.casa_vera; return v === 'yes' ? true : v ? false : null; } },
   { key: 'parquet',   icon: 'list-details',    value: _mustParquet },
   { key: 'living',    icon: 'maximize',        value: _mustLiving },
   { key: 'bedroom',   icon: 'bed',             value: _mustBedroom },

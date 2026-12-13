@@ -118,13 +118,19 @@ def load_feedback() -> dict:
         return {}
 
 
-def save_feedback(listing: dict, deal: str | None, note: str = "", grade=None) -> dict | None:
-    """Store (or, with no deal and no note, remove) the user's verdict on a
-    listing's photos, next to what Sonnet said about the same photos."""
+CASA_VERA = ("yes", "almost", "no")
+
+
+def save_feedback(listing: dict, deal: str | None, note: str = "", grade=None,
+                  casa_vera: str | None = None) -> dict | None:
+    """Store (or, with no deal, no casa vera verdict and no note, remove) the
+    user's verdict on a listing's photos, next to what Sonnet said about the
+    same photos."""
     lid = str(listing["id"])
     fb = load_feedback()
     note = (note or "").strip()[:500]
-    if deal not in DEALS and not note:
+    casa_vera = casa_vera if casa_vera in CASA_VERA else None
+    if deal not in DEALS and not note and not casa_vera:
         fb.pop(lid, None)
         entry = None
     else:
@@ -135,8 +141,10 @@ def save_feedback(listing: dict, deal: str | None, note: str = "", grade=None) -
             grade = None
         entry = {"at": datetime.now().isoformat(timespec="seconds"),
                  "deal": deal if deal in DEALS else None, "note": note, "grade": grade,
+                 "casa_vera": casa_vera,
                  "fingerprint": fingerprint(photo_urls(listing)),
-                 "sonnet": {k: r.get(k) for k in ("deal_check", "confidence", "grade", "note_it", "red_flags")},
+                 "sonnet": {k: r.get(k) for k in ("deal_check", "confidence", "grade", "note_it", "red_flags",
+                                                  "living", "entrance", "wardrobes", "tags")},
                  "context": context(listing)}
         fb[lid] = entry
     tmp = FEEDBACK.with_suffix(".json.tmp")
@@ -165,6 +173,24 @@ def calibration_text(limit: int = CALIBRATION_MAX) -> str:
         lines.append(f"- {what} — {said} → {theirs}")
     return ("\n\nCalibration — verdicts of the person these readings are for, who looked at the same "
             "photos (newest first, disagreements first). Judge the way they do:\n" + "\n".join(lines))
+
+
+def calibration_living(limit: int = CALIBRATION_MAX) -> str:
+    """The user's "casa vera" verdicts next to the living-room checklist
+    Sonnet gave the same flat — how they judge a living room."""
+    fb = [e for e in load_feedback().values() if e.get("casa_vera") and (e.get("sonnet") or {}).get("living")]
+    if not fb:
+        return ""
+    fb.sort(key=lambda e: e.get("at") or "", reverse=True)
+    lines = []
+    for e in fb[:limit]:
+        c, s = e.get("context") or {}, e["sonnet"]
+        what = ", ".join(f"{k} {v}" for k, v in c.items() if k in ("rent_eur_month", "sqm", "rooms", "area") and v)
+        lines.append(f"- {what} — you said living {s.get('living')}, entrance {s.get('entrance')}, "
+                     f"wardrobes {s.get('wardrobes')} → their verdict: casa vera {e['casa_vera']}"
+                     + (f": {e['note']}" if e.get("note") else ""))
+    return ("\n\nCalibration — is it a real home (casa vera)? The person's own verdicts on flats you read "
+            "(newest first). Read the living room the way they see it:\n" + "\n".join(lines))
 
 
 def photo_urls(l: dict) -> list[str]:
@@ -304,9 +330,10 @@ def cmd_select(args) -> None:
 
 
 def lacks_layout(r: dict | None) -> bool:
-    """The reading doesn't say the floors or whether there's a living room."""
+    """The reading doesn't say the floors, whether there's a living room, or
+    (rubric 7) the living-room checklist the casa vera verdict needs."""
     f = (r or {}).get("features") or {}
-    return not f.get("floors") or f.get("separate_living") is None
+    return not f.get("floors") or f.get("separate_living") is None or not (r or {}).get("living")
 
 
 def criteria_queue(rows: list, done: dict) -> list:
@@ -608,7 +635,7 @@ def cmd_run(args) -> None:
              or needs_bedrooms(res.get(it["id"]), it)]
     if args.limit:
         queue = queue[: args.limit]
-    rubric = PROMPT.read_text() + calibration_text()
+    rubric = PROMPT.read_text() + calibration_text() + calibration_living()
     log = CACHE / "runs.jsonl"
     store_lock = threading.Lock()
     failed = []
@@ -662,12 +689,12 @@ def cmd_run(args) -> None:
 # ── ingest / store ───────────────────────────────────────────────────────────
 FIELDS = ("photos_usable", "rooms_seen", "bedrooms", "features", "tags", "condition", "kitchen", "bathroom", "renovation_era",
           "furnishing", "furniture_quality", "light", "space", "grade", "red_flags", "deal_check",
-          "confidence", "note_it", "note_en")
+          "confidence", "note_it", "note_en", "living", "entrance", "wardrobes")
 # The rubric's version: 2 (2026-10-18) added the 1–10 grade and the attic /
 # no-bedroom / tiny-kitchen / rooms-not-shown flags, after the user's
 # examples. Readings of an older version are re-read (focus areas and
 # labelled listings first, after the unread ones — cmd_select).
-RUBRIC_VERSION = 6
+RUBRIC_VERSION = 7
 # 3 (2026-10-19): unseen rooms lower the confidence, not the grade (the user:
 # "not shown is missing information, why penalise it"). Only v2 readings
 # that flagged rooms_not_shown / few_photos are read again (1,374 of 1,803).
@@ -724,12 +751,34 @@ def _may_lack_living(r: dict, l: dict | None) -> bool:
             and (l is None or (l.get("sqm") or 0) <= 60))
 
 
+# 7 (2026-12-13): the "living" checklist — where the kitchen is relative to
+# the sofa (own_room / apart / in_living), the sitting area's size, its floor
+# and windows — plus entrance and wardrobes; scoring.casa_vera() turns them
+# into the user's "casa vera" yes / almost / no. Tried on the 6 flats the user
+# judged plus their model flat: every verdict matched (a holistic 1–5 "home"
+# grade had given 4 to nearly all). Read again: rentals that fit the user's
+# criteria (focus_areas.fits_criteria — zone A, then B), ~700.
+
+
+def _wants_home_check(l: dict | None) -> bool:
+    """A flat the user would live in. A queue item (no coordinates) was
+    chosen by cmd_select already."""
+    if l is None or "latitude" not in l:
+        return True
+    try:
+        from focus_areas import fits_criteria
+    except Exception:
+        return False
+    return bool(l.get("rent_mo")) and fits_criteria(l)
+
+
 def outdated(r: dict | None, l: dict | None = None) -> bool:
     """A reading the current rubric would answer differently."""
     if not r or r.get("by_user"):
         return False
     v = r.get("rubric", 1)
-    return v < 5 or (v < 6 and _may_lack_living(r, l))
+    return (v < 5 or (v < 6 and _may_lack_living(r, l))
+            or (v < 7 and not r.get("living") and _wants_home_check(l)))
 
 
 def _store(answers: list[dict], batch: list[dict], model: str) -> int:

@@ -138,7 +138,10 @@ def fits_you(listings: list) -> list:
         flats.append(l)
     # Zone A first (2026-12-13: within a few minutes on foot of Corso Genova,
     # Crocetta, Porta Romana), then B; parquet, score, value within each.
-    flats.sort(key=lambda l: (l["_tier"] != "A", "parquet" not in _text(l), -(l.get("score_total") or 0),
+    # Within a zone: real homes first (scoring.casa_vera, 2026-12-13), then
+    # "almost", then parquet, score, value.
+    cv = lambda l: {"yes": 0, "almost": 1}.get((l.get("photo_features") or {}).get("casa_vera"), 2)
+    flats.sort(key=lambda l: (l["_tier"] != "A", cv(l), "parquet" not in _text(l), -(l.get("score_total") or 0),
                               l.get("comps_delta_pct") if l.get("comps_delta_pct") is not None else 9e9))
     return flats
 
@@ -354,6 +357,8 @@ def _listing_tile(l: dict) -> str:
                  f'font-size:14px;line-height:20px;color:{_SEC};"></a></td></tr>')
 
     kick = []
+    if (l.get("photo_features") or {}).get("casa_vera") == "yes":   # the user's "casa vera"
+        kick.append(("Real home", _GOOD))
     if "parquet" in _text(l):          # one of the user's must-haves; the sort puts these first
         kick.append(("Parquet", _GOOD))
     if l.get("hidden_gem"):

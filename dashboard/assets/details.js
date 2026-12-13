@@ -431,6 +431,11 @@ function _lmPhotoFeedbackHtml(l) {
   return `<div class="pfb" data-pfb-id="${esc(String(l.id))}">
       <div class="pfb-q">${esc(t('pfb.q'))}</div>
       <div class="seg pfb-seg" role="group" aria-label="${esc(t('pfb.q'))}">${_PFB_DEALS.map(btn).join('')}</div>
+      <div class="pfb-q">${esc(t('cv.q'))}</div>
+      <div class="seg pfb-seg" role="group" aria-label="${esc(t('cv.q'))}">${['yes', 'almost', 'no'].map(v => {
+        const on = l.photo_features?.casa_vera_by_user && l.photo_features.casa_vera === v;
+        return `<button type="button" class="seg-btn${on ? ' active' : ''}" aria-pressed="${!!on}" data-cv="${v}" onclick="_pfbPickCv(this)">${esc(t('cv.ans_' + v))}</button>`;
+      }).join('')}</div>
       <label class="pfb-grade">${esc(t('pfb.grade'))}
         <select class="input pfb-grade-sel">
           <option value="">${esc(t('pfb.grade_none'))}</option>
@@ -443,6 +448,14 @@ function _lmPhotoFeedbackHtml(l) {
         <span class="pfb-status" aria-live="polite"></span>
       </div>
     </div>`;
+}
+
+function _pfbPickCv(b) {
+  b.closest('.pfb').querySelectorAll('[data-cv]').forEach(x => {
+    const on = x === b && !x.classList.contains('active');
+    x.classList.toggle('active', on);
+    x.setAttribute('aria-pressed', String(on));
+  });
 }
 
 function _pfbPick(b) {
@@ -458,11 +471,12 @@ async function _pfbSave(b, clear = false) {
   const deal = clear ? null : (box.querySelector('[data-pfb].active')?.dataset.pfb || null);
   const note = clear ? '' : box.querySelector('.pfb-note').value.trim();
   const grade = clear ? null : (box.querySelector('.pfb-grade-sel')?.value || null);
-  if (!clear && !deal) { status.textContent = t('pfb.pick'); return; }
+  const casa_vera = clear ? null : (box.querySelector('[data-cv].active')?.dataset.cv || null);
+  if (!clear && !deal && !casa_vera) { status.textContent = t('pfb.pick'); return; }
   status.textContent = '…';
   try {
     const r = await fetch('/api/photo-feedback', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                                   body: JSON.stringify({ id, deal, note, grade }) }).then(x => x.json());
+                                                   body: JSON.stringify({ id, deal, note, grade, casa_vera }) }).then(x => x.json());
     if (!r || r.error) throw new Error(r && r.error);
     const l = [typeof _lmListing !== 'undefined' ? _lmListing : null,
                ...(typeof ALL_RENT !== 'undefined' ? ALL_RENT : []),
@@ -476,7 +490,7 @@ async function _pfbSave(b, clear = false) {
       const card = document.querySelector(`#rentGrid .card[data-listing-id="${CSS.escape(id)}"]`);
       if (card && typeof renderRentalCard === 'function') card.replaceWith(renderRentalCard(l));
     }
-    if (clear) { box.querySelectorAll('[data-pfb]').forEach(x => { x.classList.remove('active'); x.setAttribute('aria-pressed', 'false'); }); box.querySelector('.pfb-note').value = ''; }
+    if (clear) { box.querySelectorAll('[data-pfb], [data-cv]').forEach(x => { x.classList.remove('active'); x.setAttribute('aria-pressed', 'false'); }); box.querySelector('.pfb-note').value = ''; }
     status.textContent = t(clear ? 'pfb.cleared' : 'pfb.saved');
   } catch {
     status.textContent = t('pfb.error');
@@ -598,6 +612,19 @@ function _lmKnowHtml(l, kind) {
                 : g != null ? t('know.photos_g', { g: fmtNum(g, g % 1 ? 1 : 0) }) : t('know.photos');
     const note = l.photo_by_user ? (l.photo_user_note || '') : ((currentLang === 'it' ? l.photo_note_it : l.photo_note_en) || l.photo_note_it || '');
     rows.push(row(plead, ptone, `<span class="lm-know-clamp">${esc(t('photo.' + l.photo_deal) + (note ? ' — ' + note : ''))}</span>`, 'lmKnowPhotos'));
+  }
+  // 2b. Casa vera: the living-room checklist behind the verdict.
+  const pf = l.photo_features || {};
+  if (pf.casa_vera) {
+    const lv = pf.living || {}, bits = [];
+    if (lv.kitchen) bits.push(t('cv.k_' + lv.kitchen));
+    if (lv.size) bits.push(t('cv.s_' + lv.size));
+    if (lv.floor) bits.push(t('cv.f_' + lv.floor));
+    if (lv.windows) bits.push(t('cv.w_' + lv.windows));
+    if (pf.entrance) bits.push(t('cv.entrance'));
+    if (pf.wardrobes === 'large') bits.push(t('cv.wardrobes'));
+    const cvTone = { yes: 'good', almost: 'warn', no: 'bad' }[pf.casa_vera] || 'muted';
+    rows.push(row(t('cv.lead_' + pf.casa_vera) + (pf.casa_vera_by_user ? ' · ' + t('card.photo_you') : ''), cvTone, esc(bits.join(' · '))));
   }
   // 3. Pluses and minuses from the photos.
   const tags = (l.photo_tags || []).filter(k => k in PHOTO_TAGS);

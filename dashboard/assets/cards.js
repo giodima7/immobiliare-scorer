@@ -371,9 +371,18 @@ function _zoneMarkHtml(l) {
     walk ? '<i aria-hidden="true">·</i>' + walk : ''}</span>`;
 }
 
-// The line under zone · street: the zone mark, then a private landlord.
+// "Casa vera" (2026-12-13): the user's real home — the living room apart
+// from the kitchen, generous, parquet, big windows (scoring.casa_vera, from
+// the photos' living-room checklist; the user's own verdict wins).
+function _casaVeraHtml(l) {
+  const v = l.photo_features?.casa_vera;
+  if (v !== 'yes' && v !== 'almost') return '';
+  return `<span class="casa-vera cv-${v}" title="${escapeHtml(t('cv.tip'))}">${escapeHtml(t('cv.' + v))}</span>`;
+}
+
+// The line under zone · street: the zone mark, casa vera, a private landlord.
 function _placeSubHtml(l, priv = '') {
-  const parts = [_zoneMarkHtml(l), priv ? `<span class="place-private">${escapeHtml(priv)}</span>` : ''].filter(Boolean);
+  const parts = [_zoneMarkHtml(l), _casaVeraHtml(l), priv ? `<span class="place-private">${escapeHtml(priv)}</span>` : ''].filter(Boolean);
   return parts.length ? `<div class="place-sub">${parts.join('<i aria-hidden="true">·</i>')}</div>` : '';
 }
 
