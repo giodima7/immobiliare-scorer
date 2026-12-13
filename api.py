@@ -1810,6 +1810,39 @@ def _marker_alive(path: Path) -> bool:
         return True
 
 
+STALE_ZONE_HOURS = 24
+_stale_zones_cache: dict = {}
+
+
+def _stale_priority_zones() -> list:
+    """The user's zones (fetch_rentals.priority_areas) not read in full for
+    over STALE_ZONE_HOURS, per site, oldest first: [{source, area, label,
+    swept_at}]. The dashboard turns the scanner status amber on any
+    (2026-12-13, the user: "almeno una volta al giorno"). Cached 5 min:
+    priority_areas reads the rentals file."""
+    now = _time.time()
+    hit = _stale_zones_cache.get("v")
+    if hit and now - hit[0] < 300:
+        return hit[1]
+    out = []
+    try:
+        from fetch_rentals import priority_areas, _coverage_path
+        from area_slug_mapper import prettify_slug
+        cov = _json.loads(_coverage_path().read_text())
+        for source in ("immobiliare", "idealista"):
+            entry = cov.get(source) or {}
+            for area in sorted(priority_areas(source) & set(entry.get("areas") or [])):
+                at = (entry.get("swept_at") or {}).get(area) or 0
+                if now - at > STALE_ZONE_HOURS * 3600:
+                    out.append({"source": source, "area": area, "label": prettify_slug(area),
+                                "swept_at": _time.strftime("%Y-%m-%dT%H:%M:%S", _time.localtime(at)) if at else None})
+        out.sort(key=lambda z: z["swept_at"] or "")
+    except Exception as exc:
+        print(f"  [status] stale zones: {exc}", flush=True)
+    _stale_zones_cache["v"] = (now, out)
+    return out
+
+
 @app.route("/scanner-status")
 def scanner_status():
     running_immo      = _scanner_proc   is not None and _scanner_proc.poll()   is None
@@ -1865,6 +1898,7 @@ def scanner_status():
         # finishes (so post-enrichment the row drops to 0).
         "geo_pending": _all_pending(),
         "pipeline": _pipeline_status(),
+        "stale_zones": _stale_priority_zones() if (running_immo or running_idealista) else [],
         "api_memory_mb": round(footprint_mb() or 0),
     }
     return jsonify(result)
