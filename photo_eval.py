@@ -279,7 +279,7 @@ def cmd_select(args) -> None:
     # searches and the labelled deals first.
     seen_ids = {str(l["id"]) for l in todo}
     again = [l for l in top if str(l["id"]) not in seen_ids
-             and (outdated(done.get(str(l["id"]))) or missed_words(done.get(str(l["id"])), l)
+             and (outdated(done.get(str(l["id"])), l) or missed_words(done.get(str(l["id"])), l)
                   or needs_bedrooms(done.get(str(l["id"])), l))]
     # Where the user searches, then labelled deals and the ones a photo
     # verdict capped (they may get their label back), then the rest.
@@ -326,7 +326,7 @@ def criteria_queue(rows: list, done: dict) -> list:
         if g in groups or not lacks_layout(r):
             continue
         if r and r.get("fingerprint") == fingerprint(photo_urls(l)) and not (
-                outdated(r) or missed_words(r, l) or needs_bedrooms(r, l)):
+                outdated(r, l) or missed_words(r, l) or needs_bedrooms(r, l)):
             continue                     # read as it is now: reading again says the same
         groups.add(g)
         out.append(l)
@@ -604,7 +604,7 @@ def cmd_run(args) -> None:
     queue = [it for it in queue if _sheets_ready(it)]
     res = load_results()
     queue = [it for it in queue if res.get(it["id"], {}).get("fingerprint") != fingerprint(it["photos"])
-             or outdated(res.get(it["id"])) or missed_words(res.get(it["id"]), it)
+             or outdated(res.get(it["id"]), it) or missed_words(res.get(it["id"]), it)
              or needs_bedrooms(res.get(it["id"]), it)]
     if args.limit:
         queue = queue[: args.limit]
@@ -667,7 +667,7 @@ FIELDS = ("photos_usable", "rooms_seen", "bedrooms", "features", "tags", "condit
 # no-bedroom / tiny-kitchen / rooms-not-shown flags, after the user's
 # examples. Readings of an older version are re-read (focus areas and
 # labelled listings first, after the unread ones — cmd_select).
-RUBRIC_VERSION = 5
+RUBRIC_VERSION = 6
 # 3 (2026-10-19): unseen rooms lower the confidence, not the grade (the user:
 # "not shown is missing information, why penalise it"). Only v2 readings
 # that flagged rooms_not_shown / few_photos are read again (1,374 of 1,803).
@@ -707,11 +707,29 @@ def needs_bedrooms(r: dict | None, l: dict) -> bool:
         and (l.get("rooms") or 0) >= 3 and l.get("bedrooms") is None
 
 
-def outdated(r: dict | None) -> bool:
+# 6 (2026-12-13): no real living room — the only sofa in the kitchen, facing
+# the units, or in the entrance — is "separate_living": false, tag
+# small_living, flag no_living_room, grade 5 at most (the user, on a sofa
+# bed a step from the fridge: "tu ci vivresti?"). Tried on 12 listings: the 3
+# such flats went 7.5/7.5/5 → 5/5/4.5, open kitchens in real living rooms
+# stayed within half a point. Read again: v5 readings of flats up to 60 m²
+# with an open, eat-in or kitchenette kitchen, no big living room and a
+# grade above 5 (507 live of 3,835) — not every reading.
+
+
+def _may_lack_living(r: dict, l: dict | None) -> bool:
+    f, tags = r.get("features") or {}, set(r.get("tags") or [])
+    return (f.get("kitchen_type") in ("open", "kitchenette", "eat_in") and f.get("separate_living") is not False
+            and "big_living" not in tags and (r.get("grade") or 0) > 5
+            and (l is None or (l.get("sqm") or 0) <= 60))
+
+
+def outdated(r: dict | None, l: dict | None = None) -> bool:
     """A reading the current rubric would answer differently."""
-    if not r:
+    if not r or r.get("by_user"):
         return False
-    return r.get("rubric", 1) < RUBRIC_VERSION
+    v = r.get("rubric", 1)
+    return v < 5 or (v < 6 and _may_lack_living(r, l))
 
 
 def _store(answers: list[dict], batch: list[dict], model: str) -> int:
@@ -810,7 +828,7 @@ def status() -> dict:
     top = [l for l in rows if is_top(l, MIN_SCORE, True) and len(photo_urls(l)) >= MIN_PHOTOS]
     new = sum(1 for l in top if done.get(str(l["id"]), {}).get("fingerprint") != fingerprint(photo_urls(l)))
     again = sum(1 for l in top if done.get(str(l["id"]), {}).get("fingerprint") == fingerprint(photo_urls(l))
-                and (outdated(done.get(str(l["id"]))) or missed_words(done.get(str(l["id"])), l)
+                and (outdated(done.get(str(l["id"])), l) or missed_words(done.get(str(l["id"])), l)
                      or needs_bedrooms(done.get(str(l["id"])), l)))
     busy = False
     try:

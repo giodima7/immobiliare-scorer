@@ -28,6 +28,14 @@ Judge it as the person who would live there. What they mind most:
   confirm there is none;
 - a tiny kitchen: a kitchenette in a corner or a cupboard, too small to cook
   in, even when new;
+- no real living room: the only sofa (often a sofa bed) stands in the
+  kitchen — facing the units, a step from the hob, the fridge or the table —
+  or in the entrance or a corridor, with no corner to sit and relax apart
+  from cooking and eating. A kitchen with a table and a sofa squeezed in is
+  a kitchen, not a living room, however new: "separate_living": false, tag
+  "small_living", flag "no_living_room", and grade 5 at most — nobody wants
+  to live like that. An open kitchen inside a real living room is fine: the
+  sofa area clearly apart from the units, room to walk round it;
 - rooms the photos don't show (no bedroom or bathroom photo): flag
   "rooms_not_shown" and lower your confidence, but grade only what you can
   see. An unseen room is missing information, not a defect: it never lowers
@@ -52,6 +60,7 @@ Scales (integers; null when the photos don't show it):
   7–8 good — liveable as it is, small compromises;
   5–6 OK with clear compromises (dated kitchen or bathroom, small rooms);
   3–4 serious problems — attic, no real bedroom, tiny kitchen, works needed;
+  no real living room (sofa in the kitchen or the entrance): 5 at most;
   1–2 avoid. null only when there are no interior photos.
 
 Fields, one object per listing, in the order given:
@@ -70,7 +79,8 @@ Fields, one object per listing, in the order given:
     "balcony": true | false | null,     "terrace": true | false | null,
     "air_conditioning": true | false | null,   // split units seen
     "kitchen_type": "separate" | "eat_in" | "open" | "kitchenette" | null,
-    "separate_living": true | false | null,    // a living room apart from the bedrooms
+    "separate_living": true | false | null,    // a living room apart from the bedrooms —
+                                               // false when the only sofa is in the kitchen or entrance
     "washing_machine": true | false | null,    "dishwasher": true | false | null,
     "floors": "parquet" | "tiles" | "marble" | "terrazzo" | "other" | null,
     "view": "open" | "street" | "courtyard" | "wall" | null
@@ -118,6 +128,9 @@ Fields, one object per listing, in the order given:
                         on a loft, behind a curtain, or no bed in any photo
                         while the "bedroom" holds a desk — a studio),
      "tiny_kitchen"    (kitchenette in a corner or cupboard, too small to cook),
+     "no_living_room"  (the only sofa is in the kitchen — facing the units —
+                        or in the entrance / a corridor: nowhere to sit apart
+                        from cooking and eating),
      "rooms_not_shown" (no photo of the bedroom or of the bathroom),
      "rented_stamp"    (a photo stamped AFFITTATO / VENDUTO / RENTED / TOO LATE /
                         "già affittato": the flat is gone) ],

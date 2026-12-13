@@ -21,7 +21,8 @@ function _mustParquet(l) {
 }
 function _mustLiving(l) {
   const tags = l.photo_tags || [], sep = l.photo_features?.separate_living;
-  if (tags.includes('small_living') || tags.includes('student_layout') || sep === false) return false;
+  if (tags.includes('small_living') || tags.includes('student_layout') || sep === false
+      || (l.photo_flags || []).includes('no_living_room')) return false;
   return tags.includes('big_living') || sep === true ? true : null;
 }
 function _mustBedroom(l) {
