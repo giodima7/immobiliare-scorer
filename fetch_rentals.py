@@ -1890,29 +1890,57 @@ def record_sweeps(source: str, active_slugs: list, completed_slugs: list,
     path.write_text(json.dumps(cov, indent=1))
 
 
+# A priority area whose sweep broke off is tried again after this long.
+PRIORITY_RETRY_SEC = 2 * 3600
+
+
+def priority_areas(source: str) -> set:
+    """The scan areas holding the user's focus areas, spelled the way the
+    slots name them: listings carry the slug the site redirected to
+    (Immobiliare navigli → navigli-darsena), the slots the one they asked for."""
+    from focus_areas import priority_slugs
+    pri = set(priority_slugs(source))
+    if source == "immobiliare":
+        pri |= {resolve_immobiliare_slug(s) for s in pri}
+    return pri
+
+
 def next_slot_area(source: str, area_slugs: list) -> str:
     """The area swept (or, after a failed try, tried) longest ago — the
     areas holding the user's focus areas first, each time the window opens
     (focus_areas.priority_slugs: Corso Genova, Porta Romana, Crocetta,
-    Guastalla, Missori, Solari since 2026-10-30)."""
+    Guastalla, Missori, Solari since 2026-10-30).
+
+    A priority area stays due until it is read in full (2026-12-13, the
+    user: "almeno una volta al giorno"): a try that broke off no longer
+    counts for the day — it is tried again PRIORITY_RETRY_SEC later. Before,
+    one failed try took it out of the queue until the next day (5 of the 7
+    days missed between 22/11 and 1/12)."""
     try:
         entry = json.loads(_coverage_path().read_text()).get(source) or {}
     except (OSError, ValueError):
         entry = {}
 
-    def last(slug: str) -> float:
+    def swept(slug: str) -> float:
         at = entry.get("swept_at", {}).get(slug)
         if at is None and entry.get("swept", {}).get(slug):
             # Swept by the daily scan: date only → midday of that date.
             at = datetime.fromisoformat(entry["swept"][slug]).timestamp() + 12 * 3600
-        return max(at or 0.0, entry.get("tried_at", {}).get(slug) or 0.0)
+        return at or 0.0
+
+    def tried(slug: str) -> float:
+        return entry.get("tried_at", {}).get(slug) or 0.0
+
+    def last(slug: str) -> float:
+        return max(swept(slug), tried(slug))
 
     try:
         import scan_window
-        from focus_areas import priority_slugs
         opened = scan_window.opened_at()
-        due = [s for s in area_slugs if s in priority_slugs(source)
-               and (opened is None or last(s) < opened.timestamp())]
+        pri, now = priority_areas(source), time.time()
+        due = [s for s in area_slugs if s in pri
+               and (opened is None or swept(s) < opened.timestamp())
+               and now - tried(s) >= PRIORITY_RETRY_SEC]
         if due:
             return min(sorted(due), key=last)
     except Exception:

@@ -502,11 +502,28 @@ function renderHeaderMeta() {
   const meta = document.getElementById('meta');
   if (!meta || !ALL_RENT.length) return;
   meta.removeAttribute('data-i18n');
+  // The date is the newest sighting in the data, not today: on 13/12 the
+  // header said "today" over listings last read on 1/12 (scanner down).
+  // last_seen_date comes with the online copy only; first_seen_date
+  // everywhere (dozens of new listings a day while the scanner runs).
+  const newest = ALL_RENT.reduce((m, l) => {
+    const d = [l.last_seen_date, l.first_seen_date].filter(Boolean).sort().pop() || '';
+    return d > m ? d : m;
+  }, '');
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const ageDays = newest ? Math.round((Date.parse(today) - Date.parse(newest.slice(0, 10))) / 86400000) : 0;
   meta.textContent = t('header.listings_count', {
     n:    fmt(ALL_RENT.filter(l => !l.excluded).length),
     city: _cityDisplayName(_currentCityConfig()),
-    date: fmtDate(new Date()),
+    date: fmtDate(newest ? new Date(newest.slice(0, 10) + 'T12:00') : now),
   }) + (_rentLoadPartial ? ' · ' + t('error.partial') : '');
+  if (ageDays >= 2) {   // yesterday is normal just after midnight
+    const s = document.createElement('span');
+    s.className = 'meta-stale';
+    s.textContent = ' · ' + t('header.data_stale', { n: ageDays });
+    meta.appendChild(s);
+  }
 }
 
 function _updateUnmatchedBadge() {

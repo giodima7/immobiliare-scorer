@@ -3494,6 +3494,8 @@ header { gap: 10px; padding: 10px 24px; z-index: var(--z-sticky); }
 .status-pill .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); }
 .status-pill.is-live .status-dot { background: var(--green-deep); box-shadow: 0 0 0 3px var(--green-light); }
 .status-pill.is-down .status-dot { background: var(--amber); box-shadow: 0 0 0 3px var(--amber-light); }
+/* Header: data older than yesterday (the scanner may be off). */
+.meta-stale { color: var(--amber-ink); font-weight: 600; }
 .mobile-filter-btn .fb-badge { position: absolute; top: -6px; right: -6px; }
 .hdr-btn.mobile-filter-btn { display: none; }
 .msd-trigger { justify-content: space-between; gap: 8px; }

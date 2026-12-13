@@ -47,16 +47,24 @@ async function updateScannerStatus() {
         return t(st[k].gave_up ? 'scan.daemon_gave_up' : 'scan.daemon_down',
                  { site, when: `${s.slice(8, 10)}/${s.slice(5, 7)} ${s.slice(11, 16)}` });
       });
+    // The user's zones not read in full for over a day (2026-12-13: "almeno
+    // una volta al giorno"): amber too, each one named in the tooltip.
+    const stale = (st.stale_zones || []).map(z => t('scan.zone_stale', {
+      zone: z.label, site: z.source === 'idealista' ? 'Idealista' : 'Immobiliare',
+      when: z.swept_at ? `${z.swept_at.slice(8, 10)}/${z.swept_at.slice(5, 7)} ${z.swept_at.slice(11, 16)}` : '—' }));
+    const warn = [...down, ...stale];
     if (down.length) label = down.join(' · ');
+    else if (stale.length) label = t('scan.zones_stale', { n: stale.length });
     lbl.textContent   = label;
-    lbl.style.color   = down.length ? 'var(--amber-ink)'
+    lbl.title         = warn.join('\n');
+    lbl.style.color   = warn.length ? 'var(--amber-ink)'
                       : anyRunning ? 'var(--green-ink)' : 'var(--text-secondary)';
-    dot.classList.toggle('status-down', down.length > 0);
+    dot.classList.toggle('status-down', warn.length > 0);
     const pill = document.getElementById('statusPill');
     if (pill) {
-      if (down.length) pill.title = down.join('\n');
+      if (warn.length) pill.title = warn.join('\n');
       else if (pill.classList.contains('is-down')) setStatusPill(IS_LIVE);   // back up: the usual tooltip
-      pill.classList.toggle('is-down', down.length > 0);
+      pill.classList.toggle('is-down', warn.length > 0);
     }
 
     document.getElementById('btnStartScanner').disabled = anyRunning;
