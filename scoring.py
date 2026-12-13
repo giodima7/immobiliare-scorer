@@ -1337,6 +1337,9 @@ CORPORATE_RENTAL_AGENCIES: set[str] = {
     'safestays',
     'housinganywhere',
     'the best rent',
+    # Mid-term furnished platform for expats; its price can change by month
+    # (2026-12-13: Via Mantova 17 seen at EUR 1,050, now EUR 3,100).
+    'spotahome',
 }
 
 

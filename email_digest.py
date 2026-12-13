@@ -446,7 +446,7 @@ def _walk_text(l: dict) -> str:
 
 
 def _hearts_line() -> str:
-    """"Corso Genova, Crocetta or Porta Romana" and the minutes, from
+    """"Conca del Naviglio, Crocetta or Via Crema" and the minutes, from
     focus_areas.json "core"."""
     try:
         import focus_areas as fa

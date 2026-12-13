@@ -354,7 +354,7 @@ function _placeHtml(zone, street, attr, suffix = '') {
     showStreet ? `<span class="place-street"> · ${escapeHtml(street)}</span>` : ''}</button>${suffix}</h2>`;
 }
 
-// Zone A / B (2026-12-13): A = within 7 min on foot of a heart (Corso Genova,
+// Zone A / B (2026-12-13): A = within 7 min on foot of a heart (Via Conca del Naviglio,
 // the Crocetta stop, Via Crema), B = the rest of My zones (filters.js
 // zoneTier/zoneWalk). Words, never a lone letter (an "A" on a property card
 // reads as the energy class); A green, B plain text — a peer, not a warning.
