@@ -1328,6 +1328,12 @@ def parse_idealista_sale_listing(raw: dict) -> Optional[dict]:
 
 # ── Sale fetch loop ───────────────────────────────────────────────────────────
 
+# After a full page with no "next" link, load the page after it: empty or a
+# repeat proves the zone was read to its end (one extra page load per zone
+# whose size is a multiple of 30).
+_LAST_PAGE_PROBE = True
+
+
 async def _fetch_sale_async(pages: int, area_slugs: list, max_price: int,
                             min_sqm: int, min_rooms: int,
                             delay: float, browser,
@@ -1362,6 +1368,7 @@ async def _fetch_sale_async(pages: int, area_slugs: list, max_price: int,
             canonical_slug     = area_slug
             area_got_results   = False
             finished           = False
+            probing            = False   # on the page after a full one with no "next" link
 
             for page in range(1, pages + 1):
                 url = build_idealista_url(page, canonical_slug, max_price, min_sqm, min_rooms,
@@ -1395,6 +1402,10 @@ async def _fetch_sale_async(pages: int, area_slugs: list, max_price: int,
 
                 raw_listings = await _extract_listings_from_page(tab)
                 if not raw_listings:
+                    if probing:
+                        print(f" (p{page} empty: the end)", end="", flush=True)
+                        finished = True
+                        break
                     print(f" (empty, done)", end="", flush=True)
                     break
 
@@ -1402,9 +1413,14 @@ async def _fetch_sale_async(pages: int, area_slugs: list, max_price: int,
 
                 page_ids = {r.get("id", "") for r in raw_listings if r.get("id")}
                 if page > 1 and page_ids and page_ids.issubset(area_ids_seen):
+                    if probing:
+                        print(f" (p{page} repeats: the end)", end="", flush=True)
+                        finished = True
+                        break
                     print(f" (repeat page, done)", end="", flush=True)
                     break
                 area_ids_seen.update(page_ids)
+                probing = False   # new listings after all: keep reading
 
                 new_this_page = 0
                 for raw in raw_listings:
@@ -1435,8 +1451,16 @@ async def _fetch_sale_async(pages: int, area_slugs: list, max_price: int,
 
                 print(f" p{page}(+{new_this_page})", end="", flush=True)
                 if not has_next:
-                    finished = len(raw_listings) < 30
-                    break
+                    if len(raw_listings) < 30:
+                        finished = True
+                        break
+                    if not _LAST_PAGE_PROBE:
+                        break
+                    # A full page with no "next" link: a zone holding exactly
+                    # a multiple of 30 (Centro Storico, 390 on 2026-12-14,
+                    # retried nine slots in a row as unfinished) or a link
+                    # that didn't render. The page after it settles it.
+                    probing = True
 
             if finished and area_slug and complete is not None:
                 complete[area_slug] = area_slug
@@ -1769,8 +1793,10 @@ async def _fetch_async(pages: int, area_slugs: list, max_rent: int,
 
     complete: when given, gets {zone_slug: canonical_slug} for every zone
     read to its end — the last page has no "next" link AND is short (< a
-    full page of 30). A full last page can be the site's pagination cap,
-    an empty page a render that timed out: neither proves the end.
+    full page of 30), or, after a full page without a "next" link, the page
+    after it is empty or repeats one already read (_LAST_PAGE_PROBE). A full
+    last page alone can be the site's pagination cap, an empty page alone a
+    render that timed out: neither proves the end.
     stats: when given, counts page loads ("pages").
     """
     stats = {} if stats is None else stats
@@ -1806,6 +1832,7 @@ async def _fetch_async(pages: int, area_slugs: list, max_rent: int,
             canonical_slug     = area_slug
             area_got_results   = False
             finished           = False   # read to the zone's end
+            probing            = False   # on the page after a full one with no "next" link
 
             for page in range(1, pages + 1):
                 url = build_idealista_url(page, canonical_slug, max_rent, min_sqm, min_rooms)
@@ -1848,6 +1875,10 @@ async def _fetch_async(pages: int, area_slugs: list, max_rent: int,
 
                 raw_listings = await _extract_listings_from_page(tab)
                 if not raw_listings:
+                    if probing:
+                        print(f" (p{page} empty: the end)", end="", flush=True)
+                        finished = True
+                        break
                     print(f" (empty, done)", end="", flush=True)
                     stats["parse_failed"] += page > 1
                     break
@@ -1858,9 +1889,14 @@ async def _fetch_async(pages: int, area_slugs: list, max_rent: int,
                 # the site is returning the same page repeatedly (pag= ignored).
                 page_ids = {r.get("id", "") for r in raw_listings if r.get("id")}
                 if page > 1 and page_ids and page_ids.issubset(area_ids_seen):
+                    if probing:
+                        print(f" (p{page} repeats: the end)", end="", flush=True)
+                        finished = True
+                        break
                     print(f" (repeat page, done)", end="", flush=True)
                     break
                 area_ids_seen.update(page_ids)
+                probing = False   # new listings after all: keep reading
 
                 new_this_page = 0
                 for raw in raw_listings:
@@ -1893,8 +1929,16 @@ async def _fetch_async(pages: int, area_slugs: list, max_rent: int,
 
                 print(f" p{page}(+{new_this_page})", end="", flush=True)
                 if not has_next:
-                    finished = len(raw_listings) < 30
-                    break
+                    if len(raw_listings) < 30:
+                        finished = True
+                        break
+                    if not _LAST_PAGE_PROBE:
+                        break
+                    # A full page with no "next" link: a zone holding exactly
+                    # a multiple of 30 (Centro Storico, 390 on 2026-12-14,
+                    # retried nine slots in a row as unfinished) or a link
+                    # that didn't render. The page after it settles it.
+                    probing = True
 
             if finished and area_slug and complete is not None:
                 complete[area_slug] = canonical_slug

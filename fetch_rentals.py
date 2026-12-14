@@ -1873,7 +1873,9 @@ def _coverage_path() -> Path:
 def record_sweeps(source: str, active_slugs: list, completed_slugs: list,
                   tried_slugs: list = ()) -> None:
     """Remember today's fully swept areas and the source's current area list
-    (plus when each was last swept / tried, which orders the spread scan)."""
+    (plus when each was last swept / tried, which orders the spread scan,
+    and how many tries broke off today, which caps a priority area's
+    retries — PRIORITY_MAX_TRIES)."""
     path = _coverage_path()
     try:
         cov = json.loads(path.read_text())
@@ -1882,16 +1884,25 @@ def record_sweeps(source: str, active_slugs: list, completed_slugs: list,
     entry = cov.setdefault(source, {"areas": [], "swept": {}})
     entry["areas"] = sorted(set(active_slugs))
     today, now = str(date.today()), time.time()
+    failed = entry.setdefault("failed_tries", {})
     for slug in completed_slugs:
         entry["swept"][slug] = today
         entry.setdefault("swept_at", {})[slug] = now
+        failed.pop(slug, None)
     for slug in tried_slugs:
         entry.setdefault("tried_at", {})[slug] = now
+        if slug not in completed_slugs:
+            n = failed.get(slug, {}).get("n", 0) if failed.get(slug, {}).get("day") == today else 0
+            failed[slug] = {"day": today, "n": n + 1}
     path.write_text(json.dumps(cov, indent=1))
 
 
 # A priority area whose sweep broke off is tried again after this long.
 PRIORITY_RETRY_SEC = 2 * 3600
+# ...at most this many times a day; then it waits its turn with the other
+# areas. 2026-12-14: Idealista's Centro Storico, 13 full pages and no "next"
+# link, took nine slots in a row and left the other zones unread all day.
+PRIORITY_MAX_TRIES = 2
 
 
 def priority_areas(source: str, only_a: bool = False) -> set:
@@ -1917,7 +1928,9 @@ def next_slot_area(source: str, area_slugs: list) -> str:
     user: "almeno una volta al giorno"): a try that broke off no longer
     counts for the day — it is tried again PRIORITY_RETRY_SEC later. Before,
     one failed try took it out of the queue until the next day (5 of the 7
-    days missed between 22/11 and 1/12)."""
+    days missed between 22/11 and 1/12). After PRIORITY_MAX_TRIES broken-off
+    tries in a day it goes back to the plain rotation, so one zone the
+    scanner can't finish doesn't take every slot (2026-12-14)."""
     try:
         entry = json.loads(_coverage_path().read_text()).get(source) or {}
     except (OSError, ValueError):
@@ -1936,13 +1949,18 @@ def next_slot_area(source: str, area_slugs: list) -> str:
     def last(slug: str) -> float:
         return max(swept(slug), tried(slug))
 
+    def failed_today(slug: str) -> int:
+        f = entry.get("failed_tries", {}).get(slug) or {}
+        return f.get("n", 0) if f.get("day") == str(date.today()) else 0
+
     try:
         import scan_window
         opened = scan_window.opened_at()
         pri, now = priority_areas(source), time.time()
         due = [s for s in area_slugs if s in pri
                and (opened is None or swept(s) < opened.timestamp())
-               and now - tried(s) >= PRIORITY_RETRY_SEC]
+               and now - tried(s) >= PRIORITY_RETRY_SEC
+               and failed_today(s) < PRIORITY_MAX_TRIES]
         if due:
             # Zone A first (2026-12-13: within 7 min on foot of Corso
             # Genova, Crocetta, Porta Romana), then the rest.

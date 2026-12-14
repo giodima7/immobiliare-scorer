@@ -859,6 +859,11 @@ SHEETS_MAX_SEC = 600
 DAILY_MAX = 150
 # One-off budgets by date, e.g. {"2026-10-26": 1500} (the user's call).
 BUDGET_OVERRIDE = CACHE / "budget_override.json"
+# The last readings of each day's budget are kept for listings never read
+# (or whose photos changed): re-reads under a newer rubric stop this many
+# short of it. 2026-12-14: re-reads used all 500 by 06:00, and the 12 flats
+# for the user's criteria that came in during the day waited until the next.
+RESERVE_NEW = 100
 
 
 def daily_max(day: str | None = None) -> int:
@@ -904,6 +909,24 @@ def read_today() -> int:
                if not r.get("by_user") and str(r.get("read_at") or "").startswith(today))
 
 
+def keep_reserve(queue: list, limit: int, rereads_left: int) -> list:
+    """The first `limit` queue entries, in order, with at most
+    `rereads_left` re-reads (a stored reading of the same photos) among
+    them: new and changed listings always get the rest of the budget
+    (RESERVE_NEW)."""
+    done = load_results()
+    out, rereads = [], max(0, rereads_left)
+    for e in queue:
+        if len(out) >= limit:
+            break
+        if done.get(str(e.get("id")), {}).get("fingerprint") == fingerprint(e.get("photos") or []):
+            if rereads <= 0:
+                continue
+            rereads -= 1
+        out.append(e)
+    return out
+
+
 def nightly(log=print, limit: int = NIGHTLY_MAX) -> int:
     """Queue score ≥ MIN_SCORE + Hidden Gems not read yet (or whose photos
     changed), best first, and read up to `limit`. Only those get a sheet:
@@ -938,9 +961,11 @@ def nightly(log=print, limit: int = NIGHTLY_MAX) -> int:
         before = len(load_results())
         cmd_select(types.SimpleNamespace(pilot=None, seed=7, min_score=MIN_SCORE, gems=True))
         queue = json.loads(QUEUE.read_text())
+        queue = keep_reserve(queue, limit, daily_max() - RESERVE_NEW - read_today())
         if not queue:
+            log(f"[photos] re-reads stop {RESERVE_NEW} short of the budget; nothing new to read")
             return 0
-        QUEUE.write_text(json.dumps(queue[:limit], ensure_ascii=False, indent=1))
+        QUEUE.write_text(json.dumps(queue, ensure_ascii=False, indent=1))
         cmd_sheets(types.SimpleNamespace(force=False, deadline=time.time() + SHEETS_MAX_SEC))
         cmd_run(types.SimpleNamespace(model="sonnet", batch=8, limit=limit, effort="low"))
         stored = len(load_results()) - before
