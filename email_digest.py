@@ -128,12 +128,16 @@ def fits_you(listings: list) -> list:
         if g not in best or (l.get("score_total") or 0) > (best[g].get("score_total") or 0):
             best[g] = l
     sites: dict = {}
+    copies: dict = {}
     for l in out:
-        sites.setdefault(l.get("dup_group") or l.get("id"), []).append(l.get("source"))
+        g = l.get("dup_group") or l.get("id")
+        sites.setdefault(g, []).append(l.get("source"))
+        copies.setdefault(g, []).append(str(l["id"]))
     flats = []
     for g, l in best.items():
         l = dict(l)
         l["_also_on"] = sorted({s for s in sites[g] if s and s != l.get("source")})
+        l["_copies"] = copies[g]
         l["_tier"], l["_walk"] = fa.tier(l), fa.walk(l)
         flats.append(l)
     # Zone A first (2026-12-13: within a few minutes on foot of Corso Genova,
@@ -482,6 +486,30 @@ def _title(n: int, ab: "tuple[int, int] | None") -> str:
     return f"{b} new flat{'s' if b != 1 else ''} in zone B"
 
 
+# Flats the email's button names in its link (a few KB of URL at most).
+LINK_MAX_FLATS = 60
+
+
+def _lume_link(flats: list) -> str:
+    """The dashboard showing exactly the email's flats (2026-12-15, the user:
+    the button opened the dashboard unfiltered). A ?c= link in the format
+    of a shared collection (collections.js decodeFromUrl), marked as the
+    email's ("e"), so the dashboard sets its own filters aside. "i" names
+    every copy of each flat and its duplicate group (scoring's dup_group, an
+    id too): the dashboard shows the copy it prefers, maybe one first seen
+    before today and so not among these. "f" is how many flats, for the
+    "no longer online" count."""
+    import base64
+    flats = flats[:LINK_MAX_FLATS]
+    ids = list(dict.fromkeys(i for l in flats
+                             for i in [*(l.get("_copies") or [str(l["id"])]), l.get("dup_group")] if i))
+    d = datetime.now()
+    payload = json.dumps({"n": f"{d.day}/{d.month}", "i": ids, "f": len(flats), "e": 1},
+                         separators=(",", ":"))
+    enc = base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=")
+    return f"{DASHBOARD_URL.rstrip('/')}/?c={enc}"
+
+
 def _date_label() -> str:
     d = datetime.now()
     return f"{d.strftime('%a')} {d.day} {d.strftime('%b')}"
@@ -500,7 +528,8 @@ def _preheader(listings: list, total: int) -> str:
     return _e(s) + "&#847;&zwnj;&nbsp;" * 12
 
 
-def _build_html(listings: list, total: int | None = None, ab: "tuple[int, int] | None" = None) -> str:
+def _build_html(listings: list, total: int | None = None, ab: "tuple[int, int] | None" = None,
+                link: str | None = None) -> str:
     total = total or len(listings)
     rest  = total - len(listings)
     title = _title(total, ab)
@@ -553,7 +582,7 @@ def _build_html(listings: list, total: int | None = None, ab: "tuple[int, int] |
 {tiles}
 <tr><td style="padding:4px 0 0;">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{_BRAND}" style="background-color:{_BRAND};border-radius:12px;border-collapse:separate;"><tr>
-    <td align="center"><a href="{_e(DASHBOARD_URL)}" target="_blank" style="display:block;padding:15px 16px;font-size:16px;line-height:20px;font-weight:700;color:#FFFFFF;text-decoration:none;text-align:center;">{more}</a></td>
+    <td align="center"><a href="{_e(link or DASHBOARD_URL)}" target="_blank" style="display:block;padding:15px 16px;font-size:16px;line-height:20px;font-weight:700;color:#FFFFFF;text-decoration:none;text-align:center;">{more}</a></td>
   </tr></table>
 </td></tr>
 <tr><td align="center" style="padding:24px 8px 0;font-size:13px;line-height:20px;color:{_MUTED};">
@@ -585,7 +614,8 @@ def _criteria_line() -> str:
     return "&nbsp;· ".join(_nb(b) for b in bits)
 
 
-def _build_text(listings: list, total: int | None = None, ab: "tuple[int, int] | None" = None) -> str:
+def _build_text(listings: list, total: int | None = None, ab: "tuple[int, int] | None" = None,
+                link: str | None = None) -> str:
     total = total or len(listings)
     lines = [f"{_title(total, ab)} · {_date_label()}", ""]
     hearts, walk_min = _hearts_line()
@@ -609,7 +639,7 @@ def _build_text(listings: list, total: int | None = None, ab: "tuple[int, int] |
             lines.append(f"   Zone {l['_tier']}" + (f" · {_walk_text(l)}" if _walk_text(l) else ""))
         lines += [f"   {l.get('url', '')}", ""]
     rest = total - len(listings)
-    lines.append(f"and {rest} more in Lume: {DASHBOARD_URL}" if rest > 0 else f"Open Lume: {DASHBOARD_URL}")
+    lines.append(f"and {rest} more in Lume: {link or DASHBOARD_URL}" if rest > 0 else f"Open Lume: {link or DASHBOARD_URL}")
     return "\n".join(lines)
 
 
@@ -639,6 +669,7 @@ def send_digest(listings: list, config: dict | None = None):
     n        = len(matches)
     ab       = _counts(matches)          # (zone A, zone B); fits_you puts A first
     filtered = matches[:MAX_TILES]
+    link     = _lume_link(matches)
     subject  = f"{_title(n, ab)} · {_date_label()}"
 
     smtp_user = (config.get("smtp_user") or "").strip()
@@ -650,7 +681,7 @@ def send_digest(listings: list, config: dict | None = None):
         print("\n" + "═" * 62)
         print(f"  DIGEST  {subject}")
         print("═" * 62)
-        print(_build_text(filtered, n, ab))
+        print(_build_text(filtered, n, ab, link))
         print("═" * 62 + "\n")
         return
 
@@ -658,8 +689,8 @@ def send_digest(listings: list, config: dict | None = None):
     msg["Subject"] = subject
     msg["From"]    = smtp_user
     msg["To"]      = ", ".join(to_addrs)
-    msg.attach(MIMEText(_build_text(filtered, n, ab), "plain",  "utf-8"))
-    msg.attach(MIMEText(_build_html(filtered, n, ab), "html",   "utf-8"))
+    msg.attach(MIMEText(_build_text(filtered, n, ab, link), "plain",  "utf-8"))
+    msg.attach(MIMEText(_build_html(filtered, n, ab, link), "html",   "utf-8"))
 
     try:
         with smtplib.SMTP(

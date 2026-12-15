@@ -122,7 +122,10 @@ const Collections = {
       const data = JSON.parse(decodeURIComponent(escape(atob(b64))));
       if (!data.n || !Array.isArray(data.i)) return null;
       return { name: String(data.n).slice(0, 60), listing_ids: data.i.map(String),
-               kind: data.k === 's' ? 'sale' : 'rent' };
+               kind: data.k === 's' ? 'sale' : 'rent',
+               // The morning email's flats (email_digest._lume_link): shown
+               // whatever the filter bar says; f = how many flats.
+               email: data.e === 1, flats: Number(data.f) || null };
     } catch (e) { return null; }
   },
 
@@ -706,7 +709,8 @@ function renderSharedCollectionBanner(visibleCount, totalRequested) {
   document.querySelectorAll('.shared-collection-banner').forEach(b => b.remove());
   if (!window.sharedCollection) return;
   const sc = window.sharedCollection;
-  const missing = sc.listing_ids.length - visibleCount;
+  // The email names every copy of a flat and the grid shows one: count flats.
+  const missing = (sc.email ? (sc.flats || visibleCount) : sc.listing_ids.length) - visibleCount;
   const missingNote = missing > 0
     ? `<div class="banner-sub">${escapeHtml(t('col.missing', { n: missing }))}</div>`
     : '';
@@ -715,7 +719,7 @@ function renderSharedCollectionBanner(visibleCount, totalRequested) {
   banner.innerHTML = `
     <div class="banner-icon">${icon('folder')}</div>
     <div class="banner-text">
-      <div class="banner-title">${escapeHtml(t('col.shared'))} <strong>${escapeHtml(sc.name)}</strong></div>
+      <div class="banner-title">${escapeHtml(t(sc.email ? 'col.email' : 'col.shared'))} <strong>${escapeHtml(sc.name)}</strong></div>
       <div class="banner-sub">${escapeHtml(t(visibleCount === 1 ? 'saved.n_one' : 'saved.n', { n: fmt(visibleCount) }))}</div>
       ${missingNote}
     </div>
