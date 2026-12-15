@@ -53,6 +53,12 @@ function applyRentFilters(data, f) {
   // other filter runs. The user can still narrow further with the filter bar.
   if (window.sharedCollection && window.sharedCollection.kind !== 'sale') {
     const ids = new Set(window.sharedCollection.listing_ids.map(String));
+    // The morning email's flats: all of them, whatever the filter bar says
+    // (2026-12-15: the email's button opened the dashboard unfiltered). The
+    // link names each flat's duplicate group too: the copy shown here may be
+    // an older one than the email's.
+    if (window.sharedCollection.email)
+      return data.filter(l => !l.is_stale && (ids.has(String(l.id)) || (l.dup_group && ids.has(String(l.dup_group)))));
     data = data.filter(l => ids.has(String(l.id)));
   }
   // Agency-pin filter: when the user clicks an agency name in the Stats
