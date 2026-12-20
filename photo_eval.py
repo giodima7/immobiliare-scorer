@@ -323,7 +323,9 @@ def cmd_select(args) -> None:
     todo = crit + [l for l in todo if str(l["id"]) not in crit_ids]
     CACHE.mkdir(exist_ok=True)
     QUEUE.write_text(json.dumps([{**context(l), "photos": photo_urls(l),
-                                  "floorplans": (l.get("floorplans") or [])[:4]} for l in todo],
+                                  "floorplans": (l.get("floorplans") or [])[:4],
+                                  **({"_criteria": True} if str(l["id"]) in crit_ids else {})}
+                                 for l in todo],
                                 ensure_ascii=False, indent=1))
     print(f"readable: {len(top)} · to read: {len(todo)} ({len(crit)} for your criteria first, "
           f"{len(again)} again, older rubric) → {QUEUE}")
@@ -598,7 +600,7 @@ def parse_answer(text: str) -> list[dict]:
 
 def _content(it: dict) -> list:
     """One listing in a message: its facts, every sheet, its floor plan."""
-    ctx = {k: v for k, v in it.items() if k not in ("photos", "floorplans")}
+    ctx = {k: v for k, v in it.items() if k not in ("photos", "floorplans") and not k.startswith("_")}
     out = [{"type": "text", "text": "Listing: " + json.dumps(ctx, ensure_ascii=False)}]
     for p in sheet_paths(it):
         out.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
@@ -864,6 +866,11 @@ BUDGET_OVERRIDE = CACHE / "budget_override.json"
 # short of it. 2026-12-14: re-reads used all 500 by 06:00, and the 12 flats
 # for the user's criteria that came in during the day waited until the next.
 RESERVE_NEW = 100
+# ...and the last RESERVE_CRITERIA of it for flats fitting the user's
+# criteria (focus_areas.json): everything else stops that many short.
+# 16-20/12: 33 such flats came in (~7 a day), 5 of them midday after the
+# budget was gone and waited 11-20 h for the next day's.
+RESERVE_CRITERIA = 30
 
 
 def daily_max(day: str | None = None) -> int:
@@ -909,20 +916,27 @@ def read_today() -> int:
                if not r.get("by_user") and str(r.get("read_at") or "").startswith(today))
 
 
-def keep_reserve(queue: list, limit: int, rereads_left: int) -> list:
+def keep_reserve(queue: list, limit: int, rereads_left: int, others_left: int | None = None) -> list:
     """The first `limit` queue entries, in order, with at most
     `rereads_left` re-reads (a stored reading of the same photos) among
-    them: new and changed listings always get the rest of the budget
-    (RESERVE_NEW)."""
+    them, and at most `others_left` entries not for the user's criteria
+    ("_criteria", set by cmd_select): new and changed listings keep
+    RESERVE_NEW of the budget, the user's flats RESERVE_CRITERIA."""
     done = load_results()
     out, rereads = [], max(0, rereads_left)
+    others = None if others_left is None else max(0, others_left)
     for e in queue:
         if len(out) >= limit:
             break
+        mine = bool(e.get("_criteria"))
+        if not mine and others is not None and others <= 0:
+            continue
         if done.get(str(e.get("id")), {}).get("fingerprint") == fingerprint(e.get("photos") or []):
             if rereads <= 0:
                 continue
             rereads -= 1
+        if not mine and others is not None:
+            others -= 1
         out.append(e)
     return out
 
@@ -961,9 +975,11 @@ def nightly(log=print, limit: int = NIGHTLY_MAX) -> int:
         before = len(load_results())
         cmd_select(types.SimpleNamespace(pilot=None, seed=7, min_score=MIN_SCORE, gems=True))
         queue = json.loads(QUEUE.read_text())
-        queue = keep_reserve(queue, limit, daily_max() - RESERVE_NEW - read_today())
+        left_today = daily_max() - read_today()
+        queue = keep_reserve(queue, limit, left_today - RESERVE_NEW, left_today - RESERVE_CRITERIA)
         if not queue:
-            log(f"[photos] re-reads stop {RESERVE_NEW} short of the budget; nothing new to read")
+            log(f"[photos] the last {RESERVE_CRITERIA} of the budget wait for flats fitting your "
+                f"criteria, re-reads stop {RESERVE_NEW} short; nothing to read now")
             return 0
         QUEUE.write_text(json.dumps(queue, ensure_ascii=False, indent=1))
         cmd_sheets(types.SimpleNamespace(force=False, deadline=time.time() + SHEETS_MAX_SEC))
