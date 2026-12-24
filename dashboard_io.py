@@ -24,6 +24,8 @@ the dashboard reads.
 from __future__ import annotations
 
 import json
+import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -97,8 +99,16 @@ def write_snapshot(path: str | Path, listings: list[dict]) -> int:
     path = Path(path)
     slim = [slim_listing(l) for l in listings]
     payload = json.dumps(slim, ensure_ascii=False, separators=(",", ":"))
-    path.write_text(payload, encoding="utf-8")
-    return len(payload.encode("utf-8"))
+    data = payload.encode("utf-8")
+    # Next to it, then swapped in: written in place, a 127 MB file reads as
+    # empty until the write ends (2026-12-24), and a crash would leave it cut.
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return len(data)
 
 
 def slim_in_place(path: str | Path) -> tuple[int, int]:
