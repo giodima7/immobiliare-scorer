@@ -318,11 +318,38 @@ def _dist_m(a: tuple, b: tuple) -> float:
     return 6371000 * math.hypot(x, (b[0] - a[0]) * r)
 
 
+# What a flat of this quality asks against the median of the similar rentals
+# near it (2026-12-24, the user: "dovremmo confrontare le case con la stessa
+# qualità"). Measured on the 1,594 rentals of 50–120 m² in the user's zones
+# after their photos were all read — no longer mostly the cheap ones. 90 %
+# intervals: grade 8+ +3…+9 % over a 7, under 7 −7…−3 %, a condition below
+# "renovated" −10…−6 %. "Casa vera" adds nothing once the grade is known.
+# With them the estimate for a flat graded 8+ goes from 8 % short to 1 %.
+# A flat that needs work counts as "good condition": too few such rentals (5).
+RENT_BY_GRADE = ((8, 1.09), (7, 1.03), (0, 0.98))
+RENT_NO_GRADE = 1.01
+RENT_PLAIN = 0.92
+
+
+def rent_quality(l: dict) -> tuple[float, bool]:
+    """(factor on the median rent nearby for a flat of this one's quality,
+    whether its photos were read — else its stated condition alone)."""
+    from comps_engine import _stated_condition_group
+    grade = l.get("photo_grade")
+    f = RENT_NO_GRADE if grade is None else next(v for g, v in RENT_BY_GRADE if grade >= g)
+    if _stated_condition_group(l) in ("standard", "needs_work"):
+        f *= RENT_PLAIN
+    return round(f, 2), grade is not None
+
+
 def estimate_rents(sales: list) -> int:
     """What renting a flat like each sale costs a month, condo fees included
     (estimated_rent_mo / _psqm / _n_comps / _method), and the gross
     estimated_yield_pct — from the visible rentals near it: within
-    RENT_RADIUS_M, size within ±30 %, rooms within ±1; median €/m² × m².
+    RENT_RADIUS_M, size within ±30 %, rooms within ±1; median €/m² × m² ×
+    rent_quality(), so buying is set against renting a flat of the same
+    quality. The factor and its basis go in estimated_rent_method
+    ("rentals_700m;q=+9;photos"), a text column online already.
 
     With the fees since 2026-12-24: the card sets it against the mortgage
     payment plus the condo fees, and a tenant pays those too — without them
@@ -356,9 +383,13 @@ def estimate_rents(sales: list) -> int:
             if len(near) >= RENT_MIN_COMPS:
                 base = statistics.median(p[4] for p in near)
                 stated = [p[5] for p in near if p[5] is not None]
-                psqm = max(base, statistics.median(stated)) if len(stated) >= RENT_MIN_COMPS else base + RENT_FEES_PSQM
+                fees = max(0, statistics.median(stated) - base) if len(stated) >= RENT_MIN_COMPS else RENT_FEES_PSQM
+                quality, seen = rent_quality(s)          # on the rent: the fees don't follow the finishes
+                base *= quality
+                psqm = base + fees
                 s.update({"estimated_rent_mo": round(psqm * sqm / 10) * 10, "estimated_rent_psqm": round(psqm, 2),
-                          "estimated_rent_n_comps": len(near), "estimated_rent_method": f"rentals_{radius}m",
+                          "estimated_rent_n_comps": len(near),
+                          "estimated_rent_method": f"rentals_{radius}m;q={round((quality - 1) * 100):+d};{'photos' if seen else 'stated'}",
                           # 0–100 (an INTEGER column online): 15+ comparable rentals → 80, 5–14 → 50
                           "estimated_rent_confidence": 80 if len(near) >= 15 else 50,
                           "estimated_yield_pct": round(base * sqm * 12 / float(s["price"]) * 100, 2)})

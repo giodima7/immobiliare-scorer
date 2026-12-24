@@ -382,6 +382,20 @@ function _saleSeenMeta(l) {
 // What owning costs a month next to renting it, in one line. Condo fees
 // unknown (64 % of sales) are shown as unknown, not taken as €0 — the old
 // "Owning: €X/mo with fees" claimed fees it didn't have.
+// How the comparable rent was set to this flat's quality (sales_scan.
+// rent_quality, in estimated_rent_method: "rentals_700m;q=+9;photos").
+function _rentQuality(l) {
+  const m = /;q=([+-]?\d+);(photos|stated)/.exec(l.estimated_rent_method || '');
+  return m ? { pct: +m[1], photos: m[2] === 'photos' } : null;
+}
+
+// "€280 more than renting one of the same quality" — or "a similar one" when
+// its photos weren't read and only the stated condition was matched.
+function _ownGapText(l, gap) {
+  const as = t(_rentQuality(l)?.photos ? 'own.as_quality' : 'own.as_similar');
+  return Math.abs(gap) < 50 ? t('own.same', { as }) : t(gap > 0 ? 'own.more' : 'own.less', { v: fmt(_round10(Math.abs(gap))), as });
+}
+
 function _ownLineHtml(l, f) {
   const pay = mortgagePayment(l.price, f);
   if (!pay) return '';
@@ -393,8 +407,7 @@ function _ownLineHtml(l, f) {
   let html = `<b>€${fmt(own)}</b>${known ? '' : ' + ' + _unkHtml(t('own.condo'))} ${esc(t('own.to_own'))}`;
   if (rent && known) {
     const gap = own - rent;
-    html += '<i aria-hidden="true">·</i>' + (Math.abs(gap) < 50 ? `<span>${esc(t('own.same'))}</span>`
-      : `<span class="${gap > 0 ? 'tone-warn' : 'tone-good'}">${esc(t(gap > 0 ? 'own.more' : 'own.less', { v: fmt(_round10(Math.abs(gap))) }))}</span>`);
+    html += '<i aria-hidden="true">·</i>' + `<span class="${Math.abs(gap) < 50 ? '' : gap > 0 ? 'tone-warn' : 'tone-good'}">${esc(_ownGapText(l, gap))}</span>`;
   } else if (rent) {
     html += `<i aria-hidden="true">·</i><span title="${esc(t('sale.rent_tip', { n: l.estimated_rent_n_comps || 0 }))}">${esc(t('own.rent', { v: fmt(_round10(rent)) }))}</span>`;
   }
@@ -511,11 +524,14 @@ function _saleOwnTableHtml(l, f) {
   rows += row(esc(t('sale.to_own_row')), known ? `€${fmt(own)}` : `€${fmt(own)} + ${_unkHtml(t('own.condo'))}`, 'is-total');
   rows += row(esc(t('sale.rent_similar')), rent ? `~€${fmt(_round10(rent))}` : `<span class="lm-muted">${esc(t('sale.no_rent'))}</span>`);
   if (rent) rows += `<tr class="is-sub"><td colspan="2">${esc(t('sale.t_rent_sub', { n: fmt(l.estimated_rent_n_comps || 0) }))}</td></tr>`;
+  const q = rent && _rentQuality(l);
+  if (q) rows += `<tr class="is-sub"><td colspan="2">${esc(t(q.photos ? 'sale.t_quality' : 'sale.t_quality_stated', {
+    pct: `${q.pct > 0 ? '+' : q.pct < 0 ? '−' : ''}${Math.abs(q.pct)}`, g: l.photo_grade != null ? fmtNum(l.photo_grade, l.photo_grade % 1 ? 1 : 0) : '' }))}</td></tr>`;
   if (rent) {
     const gap = own - rent;
     const txt = !known ? `<span class="lm-muted">${esc(t('sale.no_compare_condo'))}</span>`
-      : Math.abs(gap) < 50 ? esc(t('own.same'))
-      : `<span class="tone-${gap > 0 ? 'warn' : 'good'}">${esc(t(gap > 0 ? 'own.more' : 'own.less', { v: fmt(_round10(Math.abs(gap))) }))}</span>`;
+      : Math.abs(gap) < 50 ? esc(_ownGapText(l, gap))
+      : `<span class="tone-${gap > 0 ? 'warn' : 'good'}">${esc(_ownGapText(l, gap))}</span>`;
     rows += `<tr class="is-gap"><td colspan="2">${txt}</td></tr>`;
   }
   const y = l.estimated_yield_pct;
