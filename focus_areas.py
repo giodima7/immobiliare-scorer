@@ -106,10 +106,13 @@ def walk(l: dict) -> "tuple[float, str] | None":
 
 def tier(l: dict) -> "str | None":
     """"A" within walk_min minutes of a heart, "B" elsewhere in the focus
-    areas, None outside both."""
+    areas, None outside both. A pin that is only the middle of a
+    neighbourhood or a metro stop never makes an A: Idealista's "Navigli -
+    Porta Genova" is pinned 2 minutes from Conca del Naviglio, and 1 of its
+    210 ads with a house number is in zone A (2026-12-24)."""
     w = walk(l)
     if w is not None and w[0] <= float(core().get("walk_min") or 0):
-        return "A"
+        return "B" if place_kind(l) in ("zone", "metro") else "A"
     return "B" if _in_areas(l) else None
 
 
@@ -153,16 +156,47 @@ def criteria() -> dict:
         return {}
 
 
+def raised_ground(l: dict) -> bool:
+    """A piano rialzato: a few steps up from the street, not a first floor —
+    though the sites count it as floor 1 (2026-12-24, the user: it doesn't
+    count as one). Same test as the dashboard (shell.js isRaised)."""
+    return ("rialzat" in f"{l.get('floor_label') or ''} {l.get('floor') or ''}".lower()
+            or str(l.get("floor") or "").strip().upper() == "R")
+
+
+def place_kind(l: dict) -> str:
+    """How well the pin is known: "exact"; "about" — the street without its
+    number, or the site's own rough pin (median 100–140 m off, up to 700 on a
+    long street); "zone" — the middle of a neighbourhood; "metro" — the stop
+    the text names. Immobiliare draws its own map: exact. Idealista's titles
+    tell a zone ("Bilocale a Corso Genova") from a street ("Bilocale in
+    Corso Genova"). Same rule as the dashboard (shell.js placeKind)."""
+    from geo_index import split_address
+    g, src, address = l.get("geo_precision"), str(l.get("source") or ""), l.get("address") or ""
+    if g in ("zone", "metro"):
+        return g
+    if g == "civico" or split_address(address)[1]:
+        return "exact"
+    if g in ("street", "near"):
+        return "about"
+    if src.startswith("idealista"):
+        return "zone" if address and f" a {address}" in (l.get("title") or "") else "about"
+    return "about" if src == "casait" else "exact"
+
+
 def fits_criteria(l: dict, c: dict | None = None) -> bool:
     """A live flat the user would live in (focus_areas.json "criteria"): a
-    focus area, the size, the floor (unknown passes), the budget — all-in
-    rent for a rental, price for a sale."""
+    focus area, the size, the floor (unknown passes, a raised ground floor is
+    no first floor), the budget — all-in rent for a rental, price for a
+    sale."""
     c = criteria() if c is None else c
     if not c or l.get("is_stale") or l.get("excluded") or l.get("_excluded") or not in_focus(l):
         return False
     if (l.get("sqm") or 0) < (c.get("min_sqm") or 0):
         return False
     if l.get("floor_n") is not None and l["floor_n"] < (c.get("min_floor") or -99):
+        return False
+    if (c.get("min_floor") or 0) >= 1 and raised_ground(l):
         return False
     if l.get("rent_mo"):
         cost = l.get("effective_rent_mo") or l["rent_mo"]

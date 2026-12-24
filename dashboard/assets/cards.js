@@ -359,14 +359,17 @@ function _placeHtml(zone, street, attr, suffix = '') {
 // zoneTier/zoneWalk). Words, never a lone letter (an "A" on a property card
 // reads as the energy class); A green, B plain text — a peer, not a warning.
 // Minutes rounded up, so A always shows ≤ 7 and B ≥ 8: the number explains
-// the letter on an iPhone, where there are no tooltips.
+// the letter on an iPhone, where there are no tooltips. "About" without a
+// house number; no minutes at all from the middle of a neighbourhood
+// (2026-12-24: "2 min from Conca del Naviglio" was Idealista's zone, not the flat).
 function _zoneMarkHtml(l) {
   const tier = typeof zoneTier === 'function' ? zoneTier(l) : null;
   if (!tier) return '';
   const k = tier.toLowerCase(), esc = escapeHtml, w = zoneWalk(l);
   let walk = '';
-  if (l.geo_precision === 'zone' || l.geo_precision === 'metro') walk = _unkHtml(t('mz.min_unk'));
-  else if (w && w.heart) walk = esc(t('mz.from', { n: Math.max(1, Math.ceil(w.min)), heart: w.heart }));
+  const kind = placeKind(l);
+  if (kind === 'zone' || kind === 'metro') walk = _unkHtml(t('mz.min_unk'));
+  else if (w && w.heart) walk = esc(t(kind === 'about' ? 'mz.from_about' : 'mz.from', { n: Math.max(1, Math.ceil(w.min)), heart: w.heart }));
   return `<span class="zone-mark zone-${k}" title="${esc(t('mz.tip_' + k))}"><b>${esc(t('mz.zone_' + k))}</b>${
     walk ? '<i aria-hidden="true">·</i>' + walk : ''}</span>`;
 }
@@ -427,7 +430,7 @@ function _stationLines(name) {
 // "[M1] 8 min · Lodi TIBB": the minutes before the name so an ellipsis
 // never eats them.
 function _metroFootHtml(l) {
-  if (l.geo_precision === 'zone') return '';
+  if (placeKind(l) === 'zone') return '';
   let walk = l.metro_walk_min != null ? l.metro_walk_min : null;
   if (walk == null && l.metro_nearest_dist_m != null) walk = Math.max(1, Math.round(l.metro_nearest_dist_m / 70));
   if (walk == null || !l.metro_nearest_name) return '';
@@ -502,7 +505,7 @@ function _metroMeta(l) {
   if (walk == null) return '';
   const name = l.metro_nearest_name ? `${l.metro_nearest_name}${l.metro_nearest_line ? ' ' + l.metro_nearest_line : ''} · ` : '';
   // Placed at the centre of the zone its text names: no walk to show.
-  if (l.geo_precision === 'zone') return '';
+  if (placeKind(l) === 'zone') return '';
   // Placed at the stop the listing names: the walk is unknown, not 0 min.
   if (l.geo_precision === 'metro' && l.metro_nearest_name)
     return `<span>${icon('train')}${escapeHtml(t('card.metro_named', { name: name.replace(/ · $/, '') }))}</span>`;

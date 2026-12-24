@@ -331,10 +331,11 @@ function zoneWalk(l) {
   return { min: best.m * (MY_CORE.detour || 1.3) / (MY_CORE.m_per_min || 80), heart: best.heart };
 }
 
-// 'A' | 'B' | null.
+// 'A' | 'B' | null. The middle of a neighbourhood or a metro stop is never an
+// A: the flat is rarely there (focus_areas.tier).
 function zoneTier(l) {
   const w = zoneWalk(l);
-  if (w && w.min <= (MY_CORE.walk_min || 0)) return 'A';
+  if (w && w.min <= (MY_CORE.walk_min || 0)) return ['zone', 'metro'].includes(placeKind(l)) ? 'B' : 'A';
   return _inDrawnZones(l) ? 'B' : null;
 }
 

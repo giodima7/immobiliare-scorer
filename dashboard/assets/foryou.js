@@ -126,8 +126,7 @@ const _grade = l => (typeof l.photo_grade === 'number' ? l.photo_grade : null);
 // Ground floor or piano rialzato: floor 0, or "R" / "Piano rialzato" (often
 // stored as floor 1).
 function _fyLowFloor(l) {
-  return (l.floor_n != null && l.floor_n <= 0)
-      || /rialzat/i.test(`${l.floor_label || ''} ${l.floor || ''}`) || String(l.floor || '').trim().toUpperCase() === 'R';
+  return (l.floor_n != null && l.floor_n <= 0) || isRaised(l);
 }
 
 // The user's "leave out" choices. A floor not stated passes, flagged; a size

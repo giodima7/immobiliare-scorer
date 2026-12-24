@@ -2304,8 +2304,10 @@ def rescore_output() -> None:
             print(f"  [rescore] skipped ({exc})")
             return
         t0 = time.time()
-        try:                       # zone-only addresses: the street their text names (fetch_subito)
+        try:                       # the house number the text gives, else (zone-only addresses) its street
             from fetch_subito import relocate_zone_only
+            from stated_address import place_stated
+            place_stated(rows, rows)
             relocate_zone_only(rows, rows)
         except Exception as exc:
             print(f"  [place] skipped ({type(exc).__name__}: {exc})")

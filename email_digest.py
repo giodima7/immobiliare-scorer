@@ -21,6 +21,8 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
 
+import focus_areas as fa
+
 BASE_DIR    = Path(__file__).parent
 CONFIG_PATH = BASE_DIR / "email_config.json"
 
@@ -116,7 +118,6 @@ def _is_sale(l: dict) -> bool:
 
 
 def _pick(listings) -> list:
-    import focus_areas as fa
     c = fa.criteria()
     out = []
     for l in listings:
@@ -205,6 +206,7 @@ def _floor_display(l: dict) -> str | None:
     fn    = l.get("floor_n")
     floor = (l.get("floor") or "").strip()
     if fn is not None:
+        if fa.raised_ground(l): return "Raised ground floor"
         if fn == 0:  return "Ground floor"
         if fn  < 0:  return "Basement"
         return f"Floor {fn}"
@@ -287,7 +289,7 @@ def _facts(l: dict) -> str:
     elif fn < 0:
         floor = f'<span style="color:{_BAD};">Basement</span>'
     else:
-        floor = "Ground floor" if fn == 0 else f"Floor {fn}"
+        floor = "Raised ground floor" if fa.raised_ground(l) else "Ground floor" if fn == 0 else f"Floor {fn}"
         lift = l.get("elevator")
         if fn >= 2:
             if lift is True:
@@ -491,19 +493,20 @@ def _listing_tile(l: dict) -> str:
 
 def _walk_text(l: dict) -> str:
     """"5 min from Crocetta" — rounded up like the dashboard (cards.js
-    _zoneMarkHtml), so zone A always reads ≤ walk_min and B above it; ""
-    when the position is only the zone's or a metro stop's."""
-    if l.get("geo_precision") in ("zone", "metro"):
+    _zoneMarkHtml), so zone A always reads ≤ walk_min and B above it;
+    "about" when the ad has no house number; "" when the position is only
+    the zone's or a metro stop's."""
+    kind = fa.place_kind(l)
+    if kind in ("zone", "metro"):
         return ""
     m, heart = l["_walk"]
-    return f"{max(1, math.ceil(m))} min from {heart}"
+    return f"{'about ' if kind == 'about' else ''}{max(1, math.ceil(m))} min from {heart}"
 
 
 def _hearts_line() -> str:
     """"Conca del Naviglio, Crocetta or Via Crema" and the minutes, from
     focus_areas.json "core"."""
     try:
-        import focus_areas as fa
         c = fa.core()
     except Exception:
         c = {}

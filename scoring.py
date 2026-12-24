@@ -1270,6 +1270,9 @@ def text_flags(description: str | None) -> list[str]:
 
 def stamp_text_flags(listing: dict, extra: list | None = None) -> None:
     flags = text_flags(listing.get("description")) + (extra or [])
+    # The address shown isn't the site's (stated_address, relocate_zone_only).
+    if listing.get("place_from_text") and listing.get("geo_precision") != "metro":
+        flags.append("address_from_text")
     if flags:
         listing["text_flags"] = flags
     else:

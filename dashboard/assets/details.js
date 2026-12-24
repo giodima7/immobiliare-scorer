@@ -42,9 +42,9 @@ function openListingModal(id) {
 // themes — the Map tab's grey canvas left the street names unreadable ("I
 // can't read the streets or tell where it is"); these name streets, parks
 // and metro stops. Fixed (no drag or zoom), a pin — or a circle as wide as
-// the guess when the place is approximate (geo_precision) — and Google Maps
+// the guess when the place is approximate (placeKind) — and Google Maps
 // on a tap.
-const _LM_APPROX_M = { zone: 600, metro: 350, street: 250, near: 200 };
+const _LM_APPROX_M = { zone: 600, metro: 350, about: 250 };
 let _lmMap = null;
 
 function lmMapSnipHtml(l) {
@@ -62,7 +62,7 @@ async function lmLoadMapSnip(l) {
   if (!el.isConnected || _lmListing !== l) return;
   _lmMap?.remove();
   const at = [Number(l.latitude), Number(l.longitude)];
-  const approx = _LM_APPROX_M[l.geo_precision];
+  const approx = _LM_APPROX_M[placeKind(l)];
   const zoom = approx >= 500 ? 14 : 15;
   const m = L.map(el, { zoomControl: false, dragging: false, scrollWheelZoom: false, touchZoom: false,
                         doubleClickZoom: false, boxZoom: false, keyboard: false, tap: false })
@@ -645,9 +645,10 @@ function _lmKnowHtml(l, kind) {
   const d = daysOnline(l);
   if (d != null && d > (kind === 'sale' ? 180 : LONG_ONLINE_DAYS))
     cautions.push(row(t('card.online_months', { n: fmt(Math.floor(d / 30)) }), 'warn', esc(t('card.online_ask'))));
-  const approx = { street: 'lm.geo_street', metro: 'lm.geo_metro', zone: 'lm.geo_zone' }[l.geo_precision];
+  const approx = { about: l.address ? 'lm.geo_street' : 'lm.geo_near', metro: 'lm.geo_metro', zone: 'lm.geo_zone' }[placeKind(l)];
   if (l.latitude == null && (l.source === 'subito' || l.source === 'casait')) cautions.push(row(t('know.no_pos'), 'warn', esc(t('lm.geo_none'))));
-  else if (approx) cautions.push(row(t('know.approx'), 'warn', esc(t(approx).split(/ — |: /)[0].replace(/^[^:]*:\s*/, ''))));
+  else if (approx) cautions.push(row(t('know.approx'), 'warn', esc(t(approx).replace(/^[^:]*:\s*/, '').split(' — ')[0])));
+  if ((l.text_flags || []).includes('address_from_text')) rows.push(row(t('know.addr_text'), '', esc(t('know.addr_text_tip'))));
   if (l.score_cap_reason) cautions.push(row(t('know.capped'), 'warn', esc(l.score_cap_reason)));
   if (l.is_stale) cautions.push(row(t('know.stale'), 'bad', ''));
   rows.push(...cautions.slice(0, 2));
@@ -798,9 +799,9 @@ function _lmLocationHtml(l) {
   const near = (ic, label, val) => val == null ? '' : `<li>${icon(ic)}<span>${label}</span><span class="lm-muted">${esc(val)}</span></li>`;
   const lines = l.metro_nearest_name ? _stationLines(l.metro_nearest_name).map(x => `<b class="mline" style="--ml:${_MLINE[x]}"${x === 'M3' ? ' data-dark' : ''}>${x}</b>`).join('') : '';
   const metroLabel = l.metro_nearest_name ? `${lines}${esc(l.metro_nearest_name)}` : esc(t('lm.metro'));
-  const metroVal = l.geo_precision === 'zone' ? t('lm.from_zone_centre') : l.geo_precision === 'metro' ? t('lm.metro_named')
+  const metroVal = placeKind(l) === 'zone' ? t('lm.from_zone_centre') : l.geo_precision === 'metro' ? t('lm.metro_named')
                  : l.metro_walk_min != null ? t('lm.walk', { n: l.metro_walk_min }) : dist(l.metro_nearest_dist_m);
-  const approx = l.geo_precision && l.geo_precision !== 'map' && l.latitude != null;
+  const approx = placeKind(l) !== 'exact' && l.latitude != null;
   const snip = lmMapSnipHtml(l);
   return `<section class="lm-sec" id="lmLoc">
     <h3 class="lm-sec-title">${esc(t('lm.location'))}</h3>
