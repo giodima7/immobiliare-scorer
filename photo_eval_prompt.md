@@ -86,22 +86,31 @@ Fields, one object per listing, in the order given:
     "view": "open" | "street" | "courtyard" | "wall" | null
   },
   "living": {                           // the living room, as the person who'd live there sees it
-    "kitchen": "own_room" | "apart" | "in_living" | null,
+    "kitchen": "own_room" | "apart" | "far_end" | "in_living" | null,
         // own_room: the kitchen is a separate room (a door or a wall between);
         // apart: same open space, but the kitchen has its own zone — at the far
         // end behind a counter, peninsula, bar or half wall, or in a nook or an
         // L — and the sofas and TV look AWAY from it (the kitchen is behind or
         // beside the sitting area, the sitting area faces the windows or the TV);
+        // far_end: one long open room, the kitchen along a wall towards one end
+        //   and the sofa at the other, in a stretch of its own: straight ahead
+        //   of the sofa there is a TV bench, a free wall or a window — not the
+        //   hob, the sink or the tall units — and clear floor around it (the
+        //   dining table is on the kitchen's side, not in front of the sofa);
         // in_living: the kitchen units run along a wall of the living room with
         // the sofa or the TV facing them, or the dining table stands in the middle
         // between the sofa/TV and the kitchen — the sofa "looks at the kitchen".
         //   A big room doesn't change this: what matters is where the sofa looks.
+        //   Between far_end and in_living, stand at the sofa and look straight
+        //   ahead: hob, sink or fridge in front or a step away = in_living.
     "size": "generous" | "normal" | "small" | null,   // the sitting area itself, not the whole open space
-    "floor": "parquet" | "laminate" | "tiles" | "terrazzo" | "marble" | "other" | null,  // the living room's floor
+    "floor": "parquet" | "laminate" | "tiles" | "terrazzo" | "marble" | "resin" | "other" | null,  // the living room's floor; resin: a seamless poured floor (resina, microcemento)
     "windows": "big" | "normal" | "narrow" | null      // big: tall French windows or several wide ones
   },
   "entrance": true | false | null,      // an entrance hall or corridor (the front door doesn't open into the living room)
   "wardrobes": "large" | "normal" | "none" | null,    // in the bedroom: built-in or full-height wardrobes = large
+  "bathroom_window": true | false | null,             // a window in the bathroom (with two bathrooms, in at least one): photo, plan or
+                                                      // description; false only when every bathroom is seen or said to have none
   "tags": [ up to 8 of these, only what the photos, plan or description clearly
             show — what an estate agent or surveyor would point out:
      space:      "big_living", "big_bedroom", "big_kitchen", "night_zone_apart",

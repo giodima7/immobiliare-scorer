@@ -1,0 +1,195 @@
+{
+ "id_35692503": {
+  "verdict": "no",
+  "reading": {
+   "living": {
+    "kitchen": "apart",
+    "size": "normal",
+    "floor": "parquet",
+    "windows": "normal"
+   },
+   "entrance": true,
+   "wardrobes": "large",
+   "tags": [
+    "high_ceilings",
+    "quiet_courtyard",
+    "bathroom_window",
+    "modern_furniture",
+    "storage",
+    "period_features"
+   ],
+   "red_flags": [],
+   "grade": 7
+  }
+ },
+ "ca_55194581": {
+  "verdict": "no",
+  "reading": {
+   "living": {
+    "kitchen": "in_living",
+    "size": "normal",
+    "floor": "parquet",
+    "windows": "normal"
+   },
+   "entrance": true,
+   "wardrobes": "none",
+   "tags": [
+    "bright",
+    "big_living",
+    "quiet_courtyard",
+    "night_zone_apart",
+    "dated_bathroom",
+    "long_corridor",
+    "recently_renovated",
+    "big_windows"
+   ],
+   "red_flags": [],
+   "grade": 7
+  }
+ },
+ "ca_54991914": {
+  "verdict": "almost",
+  "reading": {
+   "living": {
+    "kitchen": "own_room",
+    "size": "normal",
+    "floor": "parquet",
+    "windows": "normal"
+   },
+   "entrance": true,
+   "wardrobes": "large",
+   "tags": [
+    "big_living",
+    "bright",
+    "quiet_courtyard",
+    "dual_aspect",
+    "bathroom_window",
+    "dated_bathroom",
+    "air_conditioning",
+    "storage"
+   ],
+   "red_flags": [],
+   "grade": 7
+  }
+ },
+ "id_35962790": {
+  "verdict": "yes",
+  "reading": {
+   "living": {
+    "kitchen": "apart",
+    "size": "generous",
+    "floor": "parquet",
+    "windows": "big"
+   },
+   "entrance": true,
+   "wardrobes": "large",
+   "tags": [
+    "big_living",
+    "bright",
+    "big_windows",
+    "dual_aspect",
+    "big_bedroom",
+    "storage",
+    "dated_kitchen",
+    "dated_bathroom"
+   ],
+   "red_flags": [],
+   "grade": 7
+  }
+ },
+ "id_21538962": {
+  "verdict": "yes",
+  "reading": {
+   "living": {
+    "kitchen": "own_room",
+    "size": "generous",
+    "floor": "other",
+    "windows": "big"
+   },
+   "entrance": true,
+   "wardrobes": "large",
+   "tags": [
+    "bright",
+    "big_windows",
+    "modern_furniture",
+    "big_living",
+    "smart_entrance",
+    "bathroom_window"
+   ],
+   "red_flags": [],
+   "grade": 8
+  }
+ },
+ "132342690": {
+  "verdict": "yes",
+  "reading": {
+   "living": {
+    "kitchen": "own_room",
+    "size": "generous",
+    "floor": "parquet",
+    "windows": "big"
+   },
+   "entrance": true,
+   "wardrobes": "large",
+   "tags": [
+    "big_living",
+    "big_bedroom",
+    "bright",
+    "big_windows",
+    "storage",
+    "long_corridor",
+    "bathroom_window",
+    "quiet_courtyard"
+   ],
+   "red_flags": [],
+   "grade": 7
+  }
+ },
+ "id_37056874": {
+  "verdict": "yes",
+  "reading": {
+   "living": {
+    "kitchen": "own_room",
+    "size": "generous",
+    "floor": "parquet",
+    "windows": "big"
+   },
+   "entrance": true,
+   "wardrobes": "large",
+   "tags": [
+    "big_living",
+    "bright",
+    "big_windows",
+    "quiet_courtyard",
+    "storage",
+    "big_bedroom",
+    "smart_entrance",
+    "modern_furniture"
+   ],
+   "red_flags": [],
+   "grade": 8
+  }
+ },
+ "ca_55354179": {
+  "verdict": "yes",
+  "reading": {
+   "living": {
+    "kitchen": "apart",
+    "size": "normal",
+    "floor": "parquet",
+    "windows": "normal"
+   },
+   "entrance": true,
+   "wardrobes": "normal",
+   "tags": [
+    "tiny_kitchen",
+    "dated_bathroom",
+    "cramped"
+   ],
+   "red_flags": [
+    "tiny_kitchen"
+   ],
+   "grade": 5.5
+  }
+ }
+}

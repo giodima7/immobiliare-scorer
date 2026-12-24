@@ -1499,8 +1499,10 @@ def compute_effective_rent(listing: dict) -> dict:
       base_rent  ← `rent_mo` (preferred) or `price`
       condo      ← `spese_condominiali` (Italian) or `condominium_fees`
       utilities  ← `utilities_mo` (rare in our scrape)
-    Caps absurd condo values at 15 % of base rent (anything higher is
-    almost always a data-entry error in the scrape).
+    Fees count as stated up to half the rent (_stated_condo's rule); above
+    it, almost always a yearly figure typed as monthly, 15 % of the rent.
+    Until 2026-12-24 the line was 30 %: Casa.it 54633207, €1,800 + €600,
+    showed as €2,070 a month, like 172 other rentals.
     """
     try:
         base_rent = float(listing.get('rent_mo') or listing.get('price') or 0) or 0
@@ -1516,7 +1518,7 @@ def compute_effective_rent(listing: dict) -> dict:
     except (TypeError, ValueError):
         utilities = 0
 
-    if base_rent > 0 and condo > base_rent * 0.30:
+    if base_rent > 0 and condo > base_rent * 0.50:
         condo = base_rent * 0.15
 
     effective = base_rent + condo + utilities
@@ -2374,8 +2376,48 @@ TERRACE_POINTS = 4
 # from the reading's "living" checklist (rubric 7), not asked as one grade:
 # a 1–5 "home" grade gave 4 to nearly everything. On the user's 6 + the
 # model flat (Conca del Naviglio 132342690) this matched every verdict.
+#
+# Corrected 2026-12-24 on Casa.it 54633207 (Via Adige, grade 8, "no" on the
+# card; the user: "come fa a dire questa non è una casa vera"). Three causes:
+#  1. the bathroom's window came from the tags, which stop at 8 — half the
+#     readings are at that limit, so a good flat lost the point for having too
+#     many good things to list. The verdict reads only answers with a key of
+#     their own (HOME_KEYS), then the ad's text;
+#  2. a resin floor was "other", worth less than laminate;
+#  3. nothing compared the verdict with the grade: 47 flats graded 8+ said
+#     "no". Points alone can't refuse a flat graded HOME_GRADE or more — only
+#     a reason the user gave can (sofa facing the kitchen, small living room,
+#     a flag) — and with the points of a "yes" its living room may be normal.
+# The same day, Immobiliare 134663967 (one long room, the hob at one end, the
+# sofa facing a TV bench by the glass door at the other): "c'è abbastanza
+# spazio, magari non dà sì ma dà quasi". The reading only had "apart" or "the
+# sofa faces the kitchen"; "far_end" is the answer between — "almost" at best.
+# tests/test_casa_vera.py holds the user's own verdicts against these rules.
+HOME_GRADE = 8
+HOME_KEYS = ("living", "entrance", "wardrobes", "bathroom_window", "grade", "red_flags")
+_BATH_WINDOW_RE = _re.compile(
+    r"bagn\w*(?:\W+\w+){0,4}\W+finestrat|finestrat\w*(?:\W+\w+){0,2}\W+bagn|bagn\w*(?:\W+\w+){0,3}\W+con\W+finestra", _re.I)
+_BATH_BLIND_RE = _re.compile(r"bagn\w*(?:\W+\w+){0,4}\W+(?:ciec[oh]\w*|non\W+finestrat|senza\W+finestr)", _re.I)
+_RESIN_RE = _re.compile(r"\bresina\b|microcemento|cemento\s+resinato", _re.I)
 CASA_VERA_NO_FLAGS = {"no_living_room", "no_bedroom", "attic", "student_layout", "tiny_kitchen",
                       "basement", "works_needed", "damp"}
+
+
+def home_answers(r: dict, l: dict | None = None) -> dict:
+    """The reading with the verdict's answers completed from what else is
+    known — the tags of older readings, then the ad's text: the bathroom's
+    window, a resin floor read as "other"."""
+    if not (r.get("living") or {}).get("kitchen"):
+        return r
+    text, tags, lv = (l or {}).get("description") or "", set(r.get("tags") or []), r["living"]
+    window = r.get("bathroom_window")
+    if window is None:
+        window = (True if "bathroom_window" in tags else False if "windowless_bathroom" in tags
+                  else None if _BATH_BLIND_RE.search(text) else True if _BATH_WINDOW_RE.search(text) else None)
+    floor = lv.get("floor")
+    if floor == "other" and _RESIN_RE.search(f"{text} {r.get('note_it') or ''}"):
+        floor = "resin"
+    return {**r, "bathroom_window": window, "living": {**lv, "floor": floor}}
 
 
 def casa_vera(r: dict, to_redo: bool = False) -> str | None:
@@ -2386,30 +2428,31 @@ def casa_vera(r: dict, to_redo: bool = False) -> str | None:
     lv = r.get("living") or {}
     if not lv.get("kitchen"):
         return None
-    flags, points = set(r.get("red_flags") or []), _home_points(r)
+    flags, points, good = set(r.get("red_flags") or []), _home_points(r), (r.get("grade") or 0) >= HOME_GRADE
     if lv["kitchen"] == "in_living" or lv.get("size") == "small":
         return "no"
     if flags & CASA_VERA_NO_FLAGS or (r.get("grade") or 0) < 6:
         verdict = "no"
-    elif lv.get("size") == "generous" and points >= 4.5:
+    elif points >= 4.5 and (lv.get("size") == "generous" or good) and lv["kitchen"] != "far_end":
         verdict = "yes"
     else:
-        verdict = "almost" if points >= 2.5 else "no"
+        verdict = "almost" if points >= 2.5 or good else "no"
     # The floor, the finishes and the wardrobes can be bought with the works;
     # walls, windows and the storey can't.
     if (verdict == "no" and to_redo and lv.get("size") == "generous"
+            and lv["kitchen"] != "far_end"
             and not flags & (CASA_VERA_NO_FLAGS - {"works_needed"}) and _home_points(r, redone=True) >= 4.5):
         return "redo"
     return verdict
 
 
 def _home_points(r: dict, redone: bool = False) -> float:
-    lv, tags = r.get("living") or {}, set(r.get("tags") or [])
+    lv, window = r.get("living") or {}, home_answers(r).get("bathroom_window")
     pts = {"generous": 2}.get(lv.get("size"), 0)
-    pts += 2 if redone else {"parquet": 2, "laminate": 1, "other": 0.5, "tiles": -1, "terrazzo": -1,
+    pts += 2 if redone else {"parquet": 2, "resin": 2, "laminate": 1, "other": 0.5, "tiles": -1, "terrazzo": -1,
                              "marble": -1}.get(lv.get("floor"), 0)
     pts += {"big": 1, "narrow": -1}.get(lv.get("windows"), 0)
-    pts += 1 if "bathroom_window" in tags else (-1.5 if "windowless_bathroom" in tags else 0)
+    pts += 1 if window else (-1.5 if window is False else 0)
     return pts + (0.5 if r.get("entrance") else 0) + (0.5 if redone or r.get("wardrobes") == "large" else 0)
 
 
@@ -2432,14 +2475,14 @@ def photo_tag_points(r: dict, cap: float = 15) -> float | None:
     return max(-cap, min(cap, pts))
 
 
-def _photo_features(r: dict, to_redo: bool = False) -> dict | None:
+def _photo_features(r: dict, to_redo: bool = False, l: dict | None = None) -> dict | None:
     """The reading's features plus, from rubric 7, the living-room checklist
     and the casa vera verdict — inside photo_features, a JSON column online
     already, so no Supabase migration."""
-    f = dict(r.get("features") or {})
+    f, r = dict(r.get("features") or {}), home_answers(r, l)
     if r.get("living"):
         f.update(living=r["living"], entrance=r.get("entrance"), wardrobes=r.get("wardrobes"),
-                 casa_vera=casa_vera(r, to_redo))
+                 bathroom_window=r.get("bathroom_window"), casa_vera=casa_vera(r, to_redo))
     if r.get("casa_vera_user"):                  # the user's own verdict wins
         f.update(casa_vera=r["casa_vera_user"], casa_vera_by_user=True)
     return f or None
@@ -2487,7 +2530,7 @@ def apply_photo_verdict(l: dict, evals: dict, cap: int, grade_max: float = 4,
         "photo_sonnet_deal": r.get("sonnet_deal") if r.get("by_user") else None,
         "photo_grade": r.get("grade"),
         "photo_bedrooms": r.get("bedrooms"),
-        "photo_features": _photo_features(r, needs_redoing(l, r)),
+        "photo_features": _photo_features(r, needs_redoing(l, r), l),
         "photo_tags": r.get("tags") or None,
     })
     # Bedrooms the site doesn't state: Sonnet's count from photos, plan and
