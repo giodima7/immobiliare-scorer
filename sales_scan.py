@@ -11,9 +11,10 @@ max price, min rooms) — ~580 listings / 24 pages on Immobiliare on
   complete sweeps of its area in a row is hidden; unseen for STALE_DAYS →
   hidden, for REMOVE_AFTER_DAYS → dropped (the May 2026 rows go this way);
 - location and OMI zone for listings without them (enrich_geo, omi_lookup);
-- scoring.score_all_sales, then the rent the flat would fetch, from the
+- scoring.score_all_sales, then what renting a flat like it costs, from the
   rentals we hold: median €/m² of rentals within RENT_RADIUS_M of similar
-  size and rooms → estimated_rent_mo and gross estimated_yield_pct.
+  size and rooms → estimated_rent_mo (condo fees included) and gross
+  estimated_yield_pct (rent alone).
 """
 from __future__ import annotations
 
@@ -45,6 +46,7 @@ REMOVE_AFTER_DAYS   = 30
 ROW_SOURCE          = {"immobiliare": "sale", "idealista": "idealista_sale"}
 RENT_RADIUS_M       = (700, 1200)     # second radius when the first has too few
 RENT_MIN_COMPS      = 5
+RENT_FEES_PSQM      = 2.8           # condo fees €/m² a month, where too few rentals nearby state them (city median, 2026-12-24)
 
 
 # The 17 Immobiliare macro-areas of Milan, readable — the areas the user can
@@ -317,18 +319,29 @@ def _dist_m(a: tuple, b: tuple) -> float:
 
 
 def estimate_rents(sales: list) -> int:
-    """estimated_rent_mo / _psqm / _n_comps / _method and gross
-    estimated_yield_pct from the visible rentals near each sale: within
-    RENT_RADIUS_M, size within ±30 %, rooms within ±1; median rent €/m² × m²."""
+    """What renting a flat like each sale costs a month, condo fees included
+    (estimated_rent_mo / _psqm / _n_comps / _method), and the gross
+    estimated_yield_pct — from the visible rentals near it: within
+    RENT_RADIUS_M, size within ±30 %, rooms within ±1; median €/m² × m².
+
+    With the fees since 2026-12-24: the card sets it against the mortgage
+    payment plus the condo fees, and a tenant pays those too — without them
+    buying looked ~€150 a month dearer than it is (median, 883 sales). They
+    come from the rentals that state them (4 in 5); the yield stays on the
+    rent alone."""
     try:
         rentals = json.loads(RENTALS_PATH.read_text())
     except (OSError, ValueError):
         return 0
-    pool = [(float(r["latitude"]), float(r["longitude"]), float(r["sqm"]), r.get("rooms") or 0,
-             float(r["rent_mo"]) / float(r["sqm"]))
-            for r in rentals
-            if not r.get("is_stale") and not r.get("excluded") and r.get("latitude") and r.get("longitude")
-            and r.get("sqm") and r.get("rent_mo") and 15 <= float(r["sqm"]) <= 400]
+    pool = []
+    for r in rentals:
+        if (r.get("is_stale") or r.get("excluded") or not (r.get("latitude") and r.get("longitude"))
+                or not (r.get("sqm") and r.get("rent_mo")) or not 15 <= float(r["sqm"]) <= 400):
+            continue
+        sqm, rent = float(r["sqm"]), float(r["rent_mo"])
+        fees_known = bool(r.get("spese_condominiali") or r.get("condo_included"))
+        pool.append((float(r["latitude"]), float(r["longitude"]), sqm, r.get("rooms") or 0, rent / sqm,
+                     max(rent, float(r.get("effective_rent_mo") or 0)) / sqm if fees_known else None))
     n_done = 0
     for s in sales:
         if s.get("is_stale") or not (s.get("latitude") and s.get("longitude") and s.get("sqm") and s.get("price")):
@@ -341,13 +354,14 @@ def estimate_rents(sales: list) -> int:
                     and 0.7 * sqm <= p[2] <= 1.3 * sqm and (not rooms or not p[3] or abs(p[3] - rooms) <= 1)
                     and _dist_m(here, (p[0], p[1])) <= radius]
             if len(near) >= RENT_MIN_COMPS:
-                psqm = statistics.median(p[4] for p in near)
-                rent = round(psqm * sqm / 10) * 10
-                s.update({"estimated_rent_mo": rent, "estimated_rent_psqm": round(psqm, 2),
+                base = statistics.median(p[4] for p in near)
+                stated = [p[5] for p in near if p[5] is not None]
+                psqm = max(base, statistics.median(stated)) if len(stated) >= RENT_MIN_COMPS else base + RENT_FEES_PSQM
+                s.update({"estimated_rent_mo": round(psqm * sqm / 10) * 10, "estimated_rent_psqm": round(psqm, 2),
                           "estimated_rent_n_comps": len(near), "estimated_rent_method": f"rentals_{radius}m",
                           # 0–100 (an INTEGER column online): 15+ comparable rentals → 80, 5–14 → 50
                           "estimated_rent_confidence": 80 if len(near) >= 15 else 50,
-                          "estimated_yield_pct": round(rent * 12 / float(s["price"]) * 100, 2)})
+                          "estimated_yield_pct": round(base * sqm * 12 / float(s["price"]) * 100, 2)})
                 n_done += 1
                 break
     return n_done

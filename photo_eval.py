@@ -547,6 +547,11 @@ def _ask_claude(msg: dict, system_prompt: str, model: str, effort: str = "low",
     p = subprocess.Popen(
         ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
          "--model", model, "--effort", effort, "--system-prompt", system_prompt, "--tools", "",
+         # "--tools" only drops the built-in tools. Without this the CLI also
+         # sends every tool of the account's connectors (Slack, HubSpot…) when
+         # they answer in time: 600–800k tokens a call instead of ~50k, 23 of
+         # 92 calls on 22–24 Dec 2026, "Prompt is too long" on one.
+         "--strict-mcp-config",
          # Extended thinking roughly doubles the tokens for a fill-in-the-form
          # answer; the rubric does the reasoning.
          "--settings", json.dumps({"disableAllHooks": True, "alwaysThinkingEnabled": False}),
