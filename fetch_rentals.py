@@ -2585,6 +2585,20 @@ def _queue_digest(ids: list) -> None:
         _digest_pending_path().write_text(json.dumps(pending + [i for i in ids if i not in have]))
 
 
+def _pending_sales(pending: set, log) -> list:
+    """The pending ids that are flats for sale (sales_scan queues them), by
+    the same rules as the rentals. A problem here never holds the mail."""
+    try:
+        from sales_scan import SALES_PATH
+        rows = json.loads(SALES_PATH.read_text())
+        bar = _old_id_bar(rows)
+        return [l for l in rows
+                if l.get("id") in pending and not l.get("is_stale") and not _listed_earlier(l, bar)]
+    except Exception as exc:
+        log(f"Digest: sales left out — {exc!r}")
+        return []
+
+
 def send_pending_digest(args, log) -> None:
     """Spread scan: one digest a day, from DIGEST_HOUR, of every listing
     (either site) first seen since the previous one and still visible."""
@@ -2605,9 +2619,10 @@ def send_pending_digest(args, log) -> None:
             bar = _old_id_bar(all_rows)
             rows = [l for l in all_rows
                     if l.get("id") in pending and not l.get("is_stale") and not _listed_earlier(l, bar)]
-            if rows:
-                log(f"Sending digest for {len(rows)} new listing(s)…")
-                send_digest(rows, email_cfg)
+            sales = _pending_sales(pending, log)
+            if rows or sales:
+                log(f"Sending digest for {len(rows)} new listing(s), {len(sales)} for sale…")
+                send_digest(rows, email_cfg, sales=sales)
         mark_digest_sent()
         _digest_pending_path().unlink(missing_ok=True)
 

@@ -52,9 +52,14 @@ const RENT_MUSTS = [
 ];
 // Exclusions, shown as checkboxes under the tiles rather than as tiles.
 const MUST_CHECKS = ['safe', 'no_ringhiera'];
+// For sale only (2026-12-24): the right spaces, but the flat has to be redone
+// (scoring.casa_vera "redo") — works are a price to add, not a reason to skip.
+const SALE_ONLY_MUSTS = [
+  { key: 'casa_redo', icon: 'tool',            value: l => { const v = l.photo_features?.casa_vera; return v === 'redo' ? true : v ? false : null; } },
+];
 // For sale: no "furnished", no price-suspect flag.
-const SALE_MUST_KEYS = ['parquet', 'living', 'bedroom', 'balcony', 'parking', 'lift', 'heating', 'baths', 'renovated', 'no_ringhiera'];
-const RENT_MUST_BY_KEY = Object.fromEntries(RENT_MUSTS.map(m => [m.key, m]));
+const SALE_MUST_KEYS = ['casa_vera', 'casa_redo', 'parquet', 'living', 'bedroom', 'balcony', 'parking', 'lift', 'heating', 'baths', 'renovated', 'no_ringhiera'];
+const RENT_MUST_BY_KEY = Object.fromEntries([...RENT_MUSTS, ...SALE_ONLY_MUSTS].map(m => [m.key, m]));
 
 let rentMust = new Set();          // active must-have keys, except 'lift' (#rElevator)
 let rentIncludeUnknown = false;    // must-haves also pass listings where it's not known yet

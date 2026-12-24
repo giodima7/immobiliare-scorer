@@ -47,7 +47,8 @@ import sys
 from pathlib import Path
 from re import compile as re_compile
 
-from comps_engine import get_comps_benchmark, build_comps_index, assign_condition_hints, SHORTLET_PLATFORMS
+from comps_engine import (get_comps_benchmark, build_comps_index, assign_condition_hints, condition_group,
+                          SHORTLET_PLATFORMS)
 from listing_details import apply_details, fill_from_twins, stamp_dup_groups, stamp_relistings
 import omi_lookup
 
@@ -1189,6 +1190,8 @@ def _apply_exclusion_gates(listing: dict) -> bool:
         exclude_reasons.append("Nuda proprietà — usufruct retained by seller")
     if listing.get("is_room_let"):
         exclude_reasons.append("A room in a shared flat, not a whole flat")
+    if listing.get("is_office"):                  # sales: stamp_sale_traps
+        exclude_reasons.append(OFFICE_REASON)
 
     if not exclude_reasons:
         return False
@@ -1265,12 +1268,83 @@ def text_flags(description: str | None) -> list[str]:
     return out
 
 
-def stamp_text_flags(listing: dict) -> None:
-    flags = text_flags(listing.get("description"))
+def stamp_text_flags(listing: dict, extra: list | None = None) -> None:
+    flags = text_flags(listing.get("description")) + (extra or [])
     if flags:
         listing["text_flags"] = flags
     else:
         listing.pop("text_flags", None)
+
+
+# ── What a sale's description gives away (2026-12-24) ─────────────────────────
+# Sales the card shows as a flat and the text doesn't: sold with a tenant in
+# it, registered as an office / shop / workshop, or below street level with
+# the floor left blank (id_36950261, "piano S1", scored 91). Read against
+# every live sale with a description that day (3,835): 73 tenants, 32 offices
+# and 2 basements, each checked by eye. "Da mettere a reddito", "per essere
+# locato", a cellar "al piano -1" or a "superficie commerciale" don't count.
+_TENANT = _re.compile(
+    r"\b(?:attualmente|ad oggi|oggi|già|gia'?|vendut[oa]|vendita|risulta|immobile|appartamento|bilocale|trilocale|è|e'|è stato)\s+"
+    r"(?:è\s+|attualmente\s+|già\s+)?(?:locat[oa]|affittat[oa])\b(?!\s+tra\s+i\b)"
+    r"|\b(?:locat[oa]|affittat[oa])\s+(?:fino|sino|con\s+(?:regolare\s+)?contratto|a\s+(?:studenti|una?\s))"
+    r"|\bcontratto\s+di\s+(?:locazione|affitto)\s+(?:attualmente\s+)?in\s+(?:essere|corso)\b"
+    r"|\boccupat[oa]\s+da\s+(?:un\s+)?inquilin|\|\s*locato\s*\|", _re.I)
+_NOT_TENANT = _re.compile(r"\b(?:per\s+essere|era|sinora|finora|non)\b[^.!?|]{0,20}$", _re.I)
+_YIELD = _re.compile(r"\ba\s+reddito\b", _re.I)
+_NOT_YIELD = _re.compile(r"\b(?:mett\w*|mess[oa]|porre|post[oa]|invest\w*|render\w*|essere|pronto|soluzione|opportunit\w*|box)\b"
+                         r"[^.!?|]{0,28}$", _re.I)
+_OFFICE = _re.compile(
+    r"(?:categoria(?:\s+catastale)?|\bcat\.?|accatastat\w+|commerciale)[^.;]{0,45}?\b(?:A\s?/\s?10|C\s?/\s?[123])\b"
+    r"|\bufficio\s*[–-]\s*A/10|\baccatastat\w+\s+(?:come\s+|ad?\s+)?(?:uso\s+)?(?:ufficio|laboratorio|negozio)\b"
+    r"|\b(?:in\s+vendita|proponiamo)\s+(?:in\s+vendita\s+)?(?:un[oa']?\s+)?(?:\w+\s+){0,2}\**"
+    r"(?:laboratorio|(?:immobile|locale|spazio)\s+commerciale)\b"
+    r"|\blaboratorio\s+in\s+vendita\b|\b(?:soluzione|unità|immobile|spazio|locale)\s+commerciale\s+(?:di|completamente)\b"
+    r"|\bimmobile\s+ad\s+uso\s+ufficio\b", _re.I)
+_NOT_OFFICE = _re.compile(r"\b(?:cantin\w*|solai\w*|box|garage|deposit\w*|magazzin\w*|soffitt\w*|superficie|centro|non\s+come|e\s+non)\b"
+                          r"[^.]{0,60}$", _re.I)
+_USE_CHANGE = _re.compile(r"(?<!senza possibilità di )cambio\s+(?:di\s+)?(?:d['’]\s?uso|destinazione)|convertibil|riconvert", _re.I)
+_BELOW = _re.compile(r"\b(?:al|del|un)\s+piano\s+(?:S\s?\d\b|-\s?\d\b|(?:semi[\s-]?)?interrato\b)", _re.I)
+_NOT_BELOW = _re.compile(r"\b(?:cantin\w*|solai\w*|box|garage|post[oi]|ripostigli\w*|deposit\w*|tavern\w*|hobby|scala|livell[oi]|interna|scend\w*"
+                         r"|lavanderia)\b[^.]{0,80}$", _re.I)
+OFFICE_REASON = "Registered as an office, shop or workshop — not a home"
+
+
+def _says(rx, unless, text: str, back: int) -> bool:
+    """`rx` found somewhere without `unless` in the `back` characters before."""
+    return any(not unless.search(text[max(0, m.start() - back):m.start()]) for m in rx.finditer(text))
+
+
+def sale_traps(description: str | None) -> list[str]:
+    """Of "tenanted", "office", "use_change" (an office the ad says can be
+    turned into a home) and "below_ground": what a sale's own words say."""
+    d = " ".join((description or "").split())
+    out = []
+    if _says(_TENANT, _NOT_TENANT, d, 40) or _says(_YIELD, _NOT_YIELD, d, 45):
+        out.append("tenanted")
+    if _says(_OFFICE, _NOT_OFFICE, d, 80):
+        out.append("use_change" if _USE_CHANGE.search(d) else "office")
+    if _says(_BELOW, _NOT_BELOW, d, 90):
+        out.append("below_ground")
+    return out
+
+
+def stamp_sale_traps(listing: dict) -> list[str]:
+    """Before scoring a sale: an office is excluded, a flat whose floor isn't
+    stated but is below street level in the text gets floor −1 (capped at 55,
+    out of the user's criteria). "tenanted" and "use_change" stay visible as
+    text_flags (stamp_text_flags) — a warning, not a reason to hide."""
+    # Its own exclusion from an earlier pass is made again below, or lifted.
+    for k in ("_excluded", "excluded"):
+        if listing.get(k + "_reason") == OFFICE_REASON:
+            listing.pop(k, None)
+            listing.pop(k + "_reason", None)
+    listing.pop("is_office", None)
+    traps = sale_traps(listing.get("description"))
+    if "office" in traps:
+        listing["is_office"] = True
+    if "below_ground" in traps and listing.get("floor_n") is None:
+        listing.update(floor_n=-1, floor_label="Seminterrato", is_below_ground=True, is_ground_floor=False)
+    return traps
 
 
 def apply_absolute_value_gate(score_total: float, ask_psqm: float, sqm: float) -> tuple[int, bool]:
@@ -2138,9 +2212,19 @@ def score_all_sales(listings: list, settings: dict | None = None) -> list:
     if settings is None:
         settings = _load_settings()
 
+    traps = {id(l): stamp_sale_traps(l) for l in listings}   # before the comps: an office is no comparison
     comps_index = build_comps_index(listings)
     stamp_dup_groups(listings, listings, comps_index)
     assign_condition_hints(listings, comps_index)   # "Buono stato (Idealista)" → the twin's / photos' group
+    # One copy says "venduto locato", the other site's copy of the same flat
+    # doesn't (24 flats, 2026-12-24 — among them the best "casa vera" of that
+    # day): the warning goes to every copy.
+    warned: dict = {}
+    for l in listings:
+        g = l.get("dup_group") or id(l)
+        warned.setdefault(g, set())
+        if not l.get("is_stale"):
+            warned[g].update(k for k in traps[id(l)] if k in ("tenanted", "use_change"))
     scored = []
     for l in listings:
         s = score_sale_listing(l, listings, settings, comps_index)
@@ -2151,7 +2235,7 @@ def score_all_sales(listings: list, settings: dict | None = None) -> list:
         # we never apply the flag to already-excluded rows (they have
         # score_total=0 and no comps delta — the function is a no-op).
         apply_extreme_underpricing_flag(merged, merged.get("comps_sale_delta_pct"))
-        stamp_text_flags(merged)
+        stamp_text_flags(merged, sorted(warned[l.get("dup_group") or id(l)]))
         scored.append(merged)
 
     scored.sort(key=lambda x: x.get("score_total", 0) or 0, reverse=True)
@@ -2291,25 +2375,49 @@ CASA_VERA_NO_FLAGS = {"no_living_room", "no_bedroom", "attic", "student_layout",
                       "basement", "works_needed", "damp"}
 
 
-def casa_vera(r: dict) -> str | None:
-    """"yes" / "almost" / "no" from a rubric-7 reading; None before it."""
+def casa_vera(r: dict, to_redo: bool = False) -> str | None:
+    """"yes" / "almost" / "no" from a rubric-7 reading; None before it.
+    to_redo (a flat for sale that needs work, needs_redoing): a "no" becomes
+    "redo" when the spaces alone — the kitchen apart, a generous living room,
+    its windows, the entrance — would make it a "yes" once redone."""
     lv = r.get("living") or {}
     if not lv.get("kitchen"):
         return None
+    flags, points = set(r.get("red_flags") or []), _home_points(r)
     if lv["kitchen"] == "in_living" or lv.get("size") == "small":
         return "no"
-    if set(r.get("red_flags") or []) & CASA_VERA_NO_FLAGS or (r.get("grade") or 0) < 6:
-        return "no"
-    tags = set(r.get("tags") or [])
-    floor = lv.get("floor")
+    if flags & CASA_VERA_NO_FLAGS or (r.get("grade") or 0) < 6:
+        verdict = "no"
+    elif lv.get("size") == "generous" and points >= 4.5:
+        verdict = "yes"
+    else:
+        verdict = "almost" if points >= 2.5 else "no"
+    # The floor, the finishes and the wardrobes can be bought with the works;
+    # walls, windows and the storey can't.
+    if (verdict == "no" and to_redo and lv.get("size") == "generous"
+            and not flags & (CASA_VERA_NO_FLAGS - {"works_needed"}) and _home_points(r, redone=True) >= 4.5):
+        return "redo"
+    return verdict
+
+
+def _home_points(r: dict, redone: bool = False) -> float:
+    lv, tags = r.get("living") or {}, set(r.get("tags") or [])
     pts = {"generous": 2}.get(lv.get("size"), 0)
-    pts += {"parquet": 2, "laminate": 1, "other": 0.5, "tiles": -1, "terrazzo": -1, "marble": -1}.get(floor, 0)
+    pts += 2 if redone else {"parquet": 2, "laminate": 1, "other": 0.5, "tiles": -1, "terrazzo": -1,
+                             "marble": -1}.get(lv.get("floor"), 0)
     pts += {"big": 1, "narrow": -1}.get(lv.get("windows"), 0)
     pts += 1 if "bathroom_window" in tags else (-1.5 if "windowless_bathroom" in tags else 0)
-    pts += (0.5 if r.get("entrance") else 0) + (0.5 if r.get("wardrobes") == "large" else 0)
-    if lv.get("size") == "generous" and pts >= 4.5:
-        return "yes"
-    return "almost" if pts >= 2.5 else "no"
+    return pts + (0.5 if r.get("entrance") else 0) + (0.5 if redone or r.get("wardrobes") == "large" else 0)
+
+
+def needs_redoing(l: dict, r: dict) -> bool:
+    """A flat for sale that needs work: its ad says so, or its photos do.
+    Buying, that is a price to add, not a reason to rule it out as in renting
+    (2026-12-24)."""
+    if l.get("rent_mo") or "sale" not in str(l.get("source") or ""):
+        return False
+    return (condition_group(l) == "needs_work" or "works_needed" in (r.get("red_flags") or [])
+            or (r.get("condition") or 9) <= 2)
 
 
 def photo_tag_points(r: dict, cap: float = 15) -> float | None:
@@ -2321,14 +2429,14 @@ def photo_tag_points(r: dict, cap: float = 15) -> float | None:
     return max(-cap, min(cap, pts))
 
 
-def _photo_features(r: dict) -> dict | None:
+def _photo_features(r: dict, to_redo: bool = False) -> dict | None:
     """The reading's features plus, from rubric 7, the living-room checklist
     and the casa vera verdict — inside photo_features, a JSON column online
     already, so no Supabase migration."""
     f = dict(r.get("features") or {})
     if r.get("living"):
         f.update(living=r["living"], entrance=r.get("entrance"), wardrobes=r.get("wardrobes"),
-                 casa_vera=casa_vera(r))
+                 casa_vera=casa_vera(r, to_redo))
     if r.get("casa_vera_user"):                  # the user's own verdict wins
         f.update(casa_vera=r["casa_vera_user"], casa_vera_by_user=True)
     return f or None
@@ -2376,7 +2484,7 @@ def apply_photo_verdict(l: dict, evals: dict, cap: int, grade_max: float = 4,
         "photo_sonnet_deal": r.get("sonnet_deal") if r.get("by_user") else None,
         "photo_grade": r.get("grade"),
         "photo_bedrooms": r.get("bedrooms"),
-        "photo_features": _photo_features(r),
+        "photo_features": _photo_features(r, needs_redoing(l, r)),
         "photo_tags": r.get("tags") or None,
     })
     # Bedrooms the site doesn't state: Sonnet's count from photos, plan and

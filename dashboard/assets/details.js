@@ -623,7 +623,7 @@ function _lmKnowHtml(l, kind) {
     if (lv.windows) bits.push(t('cv.w_' + lv.windows));
     if (pf.entrance) bits.push(t('cv.entrance'));
     if (pf.wardrobes === 'large') bits.push(t('cv.wardrobes'));
-    const cvTone = { yes: 'good', almost: 'warn', no: 'bad' }[pf.casa_vera] || 'muted';
+    const cvTone = { yes: 'good', almost: 'warn', redo: 'warn', no: 'bad' }[pf.casa_vera] || 'muted';
     rows.push(row(t('cv.lead_' + pf.casa_vera) + (pf.casa_vera_by_user ? ' · ' + t('card.photo_you') : ''), cvTone, esc(bits.join(' · '))));
   }
   // 3. Pluses and minuses from the photos.
@@ -637,7 +637,10 @@ function _lmKnowHtml(l, kind) {
   if (kind !== 'sale' && (isPrivate(l) || privateCopySite(l))) {
     rows.push(row(t('know.private'), 'good', esc(isPrivate(l) ? t('know.no_fee') : t('card.private_on', { site: privateCopySite(l) }))));
   }
-  // 5. Cautions, at most two.
+  // 5. A sale's own words: a tenant inside, an office to convert.
+  if (kind === 'sale') for (const k of SALE_WARNINGS)
+    if ((l.text_flags || []).includes(k)) rows.push(row(t('swarn.' + k), 'warn', esc(t('swarn.' + k + '_tip'))));
+  // 6. Cautions, at most two.
   const cautions = [];
   const d = daysOnline(l);
   if (d != null && d > (kind === 'sale' ? 180 : LONG_ONLINE_DAYS))

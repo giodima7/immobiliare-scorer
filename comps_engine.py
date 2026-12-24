@@ -221,10 +221,18 @@ def assign_condition_hints(listings: list, index: dict) -> int:
                  if i != id(l) and i in by_obj]
         known = [k for k in known if k != 'unknown']
         pc = l.get('photo_condition')
+        shown = (('needs_work' if pc <= 2 else 'standard' if pc < 4 else 'premium')
+                 if isinstance(pc, (int, float)) else None)
         if known:
-            l['_cond_hint'] = max(set(known), key=known.count)
-        elif isinstance(pc, (int, float)):
-            l['_cond_hint'] = 'needs_work' if pc <= 2 else 'standard' if pc < 4 else 'premium'
+            # Copies that disagree one to one (two agencies, "ristrutturato"
+            # and "buono"): what the photos show, else the lesser group. It
+            # was whichever a set gave first, so a sale scored 84 or 66 from
+            # one run to the next (2026-12-24, 119 sales moved).
+            top = max(map(known.count, known))
+            tied = [k for k in ('needs_work', 'standard', 'premium') if known.count(k) == top]
+            l['_cond_hint'] = shown if shown in tied else tied[0]
+        elif shown:
+            l['_cond_hint'] = shown
         else:
             continue
         n += 1
@@ -285,7 +293,7 @@ def get_size_band(sqm: float) -> tuple[float, float]:
 # aren't market prices (bait rents, auctions, bare ownership), so they
 # must not feed anyone else's benchmark either.
 SUSPECT_FLAGS = ("is_fake", "is_misrepresented_address", "is_outside_city",
-                 "is_auction", "is_nuda_proprieta")
+                 "is_auction", "is_nuda_proprieta", "is_office")
 
 # Duplicates: the same flat listed on Immobiliare AND Idealista, or by
 # several agencies, or relisted under a new id. Measured on Milan rentals:
