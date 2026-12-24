@@ -97,11 +97,13 @@ Fields, one object per listing, in the order given:
         // between the sofa/TV and the kitchen — the sofa "looks at the kitchen".
         //   A big room doesn't change this: what matters is where the sofa looks.
     "size": "generous" | "normal" | "small" | null,   // the sitting area itself, not the whole open space
-    "floor": "parquet" | "laminate" | "tiles" | "terrazzo" | "marble" | "other" | null,  // the living room's floor
+    "floor": "parquet" | "laminate" | "tiles" | "terrazzo" | "marble" | "resin" | "other" | null,  // the living room's floor; resin: a seamless poured floor (resina, microcemento)
     "windows": "big" | "normal" | "narrow" | null      // big: tall French windows or several wide ones
   },
   "entrance": true | false | null,      // an entrance hall or corridor (the front door doesn't open into the living room)
   "wardrobes": "large" | "normal" | "none" | null,    // in the bedroom: built-in or full-height wardrobes = large
+  "bathroom_window": true | false | null,             // a window in the bathroom (with two bathrooms, in at least one): photo, plan or
+                                                      // description; false only when every bathroom is seen or said to have none
   "tags": [ up to 8 of these, only what the photos, plan or description clearly
             show — what an estate agent or surveyor would point out:
      space:      "big_living", "big_bedroom", "big_kitchen", "night_zone_apart",

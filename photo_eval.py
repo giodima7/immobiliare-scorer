@@ -144,7 +144,7 @@ def save_feedback(listing: dict, deal: str | None, note: str = "", grade=None,
                  "casa_vera": casa_vera,
                  "fingerprint": fingerprint(photo_urls(listing)),
                  "sonnet": {k: r.get(k) for k in ("deal_check", "confidence", "grade", "note_it", "red_flags",
-                                                  "living", "entrance", "wardrobes", "tags")},
+                                                  "living", "entrance", "wardrobes", "bathroom_window", "tags")},
                  "context": context(listing)}
         fb[lid] = entry
     tmp = FEEDBACK.with_suffix(".json.tmp")
@@ -352,7 +352,7 @@ def criteria_queue(rows: list, done: dict) -> list:
             continue
         r = done.get(str(l["id"]))
         g = l.get("dup_group") or l["id"]
-        if g in groups or not lacks_layout(r):
+        if g in groups or not (lacks_layout(r) or second_look(r, l)):
             continue
         if r and r.get("fingerprint") == fingerprint(photo_urls(l)) and not (
                 outdated(r, l) or missed_words(r, l) or needs_bedrooms(r, l)):
@@ -696,7 +696,7 @@ def cmd_run(args) -> None:
 # ── ingest / store ───────────────────────────────────────────────────────────
 FIELDS = ("photos_usable", "rooms_seen", "bedrooms", "features", "tags", "condition", "kitchen", "bathroom", "renovation_era",
           "furnishing", "furniture_quality", "light", "space", "grade", "red_flags", "deal_check",
-          "confidence", "note_it", "note_en", "living", "entrance", "wardrobes")
+          "confidence", "note_it", "note_en", "living", "entrance", "wardrobes", "bathroom_window")
 # The rubric's version: 2 (2026-10-18) added the 1–10 grade and the attic /
 # no-bedroom / tiny-kitchen / rooms-not-shown flags, after the user's
 # examples. Readings of an older version are re-read (focus areas and
@@ -780,13 +780,37 @@ def _wants_home_check(l: dict | None) -> bool:
     return fits_criteria(l)
 
 
+def second_look(r: dict | None, l: dict | None = None) -> bool:
+    """A reading that may be turning away a flat the user would want
+    (2026-12-24, Casa.it 54633207: "perdiamo opportunità così"), read again
+    once. Either it contradicts itself — graded 8 or more, yet a sofa facing
+    the kitchen or a small living room — or it was never asked an answer (the
+    bathroom's window, a resin floor) that alone would lift its verdict."""
+    lv = (r or {}).get("living") or {}
+    if not lv.get("kitchen") or r.get("by_user") or not _wants_home_check(l):
+        return False
+    from scoring import HOME_GRADE, casa_vera, home_answers
+    if ((r.get("grade") or 0) >= HOME_GRADE and (lv["kitchen"] == "in_living" or lv.get("size") == "small")
+            and (r.get("looks") or 1) < 2):
+        return True
+    if "bathroom_window" in r:
+        return False
+    known = home_answers(r, l)
+    best = {**known, "living": {**known["living"]}}
+    if known.get("bathroom_window") is None:
+        best["bathroom_window"] = True
+    if best["living"].get("floor") == "other":
+        best["living"]["floor"] = "resin"
+    return casa_vera(best) != casa_vera(known)
+
+
 def outdated(r: dict | None, l: dict | None = None) -> bool:
     """A reading the current rubric would answer differently."""
     if not r or r.get("by_user"):
         return False
     v = r.get("rubric", 1)
     return (v < 5 or (v < 6 and _may_lack_living(r, l))
-            or (v < 7 and not r.get("living") and _wants_home_check(l)))
+            or (v < 7 and not r.get("living") and _wants_home_check(l)) or second_look(r, l))
 
 
 def _store(answers: list[dict], batch: list[dict], model: str) -> int:
@@ -798,7 +822,9 @@ def _store(answers: list[dict], batch: list[dict], model: str) -> int:
         it = by_id.get(lid)
         if not it:
             continue
-        res[lid] = {**{k: a.get(k) for k in FIELDS}, "fingerprint": fingerprint(it["photos"]),
+        old, fp = res.get(lid) or {}, fingerprint(it["photos"])
+        looks = (old.get("looks") or 1) + 1 if old.get("living") and old.get("fingerprint") == fp else 1
+        res[lid] = {**{k: a.get(k) for k in FIELDS}, "fingerprint": fp, "looks": looks,
                     "n_photos": it.get("n_photos"), "model": model, "rubric": RUBRIC_VERSION,
                     "saw_text": bool(it.get("description")), "saw_plan": bool(it.get("floorplans")),
                     "read_at": datetime.now().isoformat(timespec="seconds")}

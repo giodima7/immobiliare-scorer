@@ -623,6 +623,7 @@ function _lmKnowHtml(l, kind) {
     if (lv.windows) bits.push(t('cv.w_' + lv.windows));
     if (pf.entrance) bits.push(t('cv.entrance'));
     if (pf.wardrobes === 'large') bits.push(t('cv.wardrobes'));
+    if (pf.bathroom_window != null) bits.push(t(pf.bathroom_window ? 'cv.bath_window' : 'cv.bath_blind'));
     const cvTone = { yes: 'good', almost: 'warn', redo: 'warn', no: 'bad' }[pf.casa_vera] || 'muted';
     rows.push(row(t('cv.lead_' + pf.casa_vera) + (pf.casa_vera_by_user ? ' · ' + t('card.photo_you') : ''), cvTone, esc(bits.join(' · '))));
   }
