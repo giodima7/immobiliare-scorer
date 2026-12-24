@@ -75,10 +75,18 @@ CONDITION_FROM_LISTING = {   # stated condition → the 1–5 scale of the promp
 
 # ── Data ─────────────────────────────────────────────────────────────────────
 SALES = data_dir.listings_path("milano", "sale")     # sales_scan.py
+SEA_CITY = "la_maddalena"
+SEA_SALES = data_dir.listings_path(SEA_CITY, "sale")     # sea_sales.py
+# Told with each of its flats rather than in the rubric, so Milan's readings
+# don't move.
+SEA_NOTE = ("La Maddalena, an island in Sardinia, not Milan: a holiday home. Sea, beaches and rocks in the photos are "
+            "expected — never \"not_in_city\". Say in the notes which outdoor space (terrace, garden, veranda), sea "
+            "view and air conditioning the photos show.")
 
 
 def load_listings() -> list[dict]:
-    """Rentals and, since 2026-10-18, the sales of the chosen sale areas."""
+    """Rentals and, since 2026-10-18, the sales of the chosen sale areas;
+    La Maddalena's since 2026-12-24."""
     for _ in range(5):          # the scanners may be rewriting the file
         try:
             rows = json.loads(DATA.read_text())
@@ -87,10 +95,11 @@ def load_listings() -> list[dict]:
             time.sleep(2)
     else:
         raise SystemExit("could not read " + str(DATA))
-    try:
-        rows += json.loads(SALES.read_text())
-    except (OSError, ValueError):
-        pass
+    for path in (SALES, SEA_SALES):
+        try:
+            rows += json.loads(path.read_text())
+        except (OSError, ValueError):
+            pass
     return rows
 
 
@@ -232,6 +241,8 @@ def is_top(l: dict, min_score: int = MIN_SCORE, gems: bool = False) -> bool:
         return False
     if l.get("source") == "idealista" and not l.get("last_seen_date"):
         return False
+    if l.get("city") == SEA_CITY:
+        return True              # ~100 flats, all within the user's price: every one
     return (l.get("score_total") or 0) >= min_score or (gems and bool(l.get("hidden_gem")))
 
 
@@ -255,7 +266,7 @@ def context(l: dict) -> dict:
         "id": str(l["id"]),
         "label": ("Hidden Gem" if l.get("hidden_gem") else
                   "Great Value" if l.get("good_value") else "High score"),
-        "area": l.get("neighbourhood"),
+        "area": SEA_NOTE if l.get("city") == SEA_CITY else l.get("neighbourhood"),
         **({"for_sale_price_eur": l.get("price")} if _is_sale(l)
            else {"rent_eur_month": l.get("rent_mo") or l.get("price")}),
         "sqm": l.get("sqm"),
@@ -293,7 +304,8 @@ def cmd_select(args) -> None:
         from focus_areas import tier_rank    # where the user is searching: zone A, then B
     except Exception:
         tier_rank = lambda l: 2
-    todo.sort(key=lambda l: (tier_rank(l), -(l.get("score_total") or 0)))
+    # La Maddalena after the flats in the user's zones, before the rest of Milan.
+    todo.sort(key=lambda l: (1.5 if l.get("city") == SEA_CITY else tier_rank(l), -(l.get("score_total") or 0)))
     # Then fair-price candidates never read: the user's zones first, cheapest first.
     have = {str(l["id"]) for l in todo}
     fair = [l for l in rows if fair_candidate(l) and str(l["id"]) not in have

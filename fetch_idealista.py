@@ -99,7 +99,8 @@ CITY_REGISTRY: dict[str, dict] = {
     "milano":       {"label": "Milano",       "slug": "milano",       "tokens": {"milano", "mi", "milan"}},
     "roma":         {"label": "Roma",         "slug": "roma",         "tokens": {"roma", "rm", "rome"}},
     "napoli":       {"label": "Napoli",       "slug": "napoli",       "tokens": {"napoli", "na", "naples"}},
-    "la_maddalena": {"label": "La Maddalena", "slug": "la-maddalena", "tokens": {"la maddalena", "ss", "maddalena"}},
+    "la_maddalena": {"label": "La Maddalena", "slug": "la-maddalena", "tokens": {"la", "ss", "maddalena"},
+                     "page": "la-maddalena-sassari"},      # a town of a province: <town>-<province>
 }
 
 # Defaults — overwritten by _apply_city() once --city parses.
@@ -139,7 +140,7 @@ def _apply_city(city: str) -> None:
     IDEALISTA_CITY_BASE      = f"https://www.idealista.it/affitto-case/{CITY_SLUG}-{CITY_SLUG}/"
     IDEALISTA_ZONE_BASE      = f"https://www.idealista.it/affitto-case/{CITY_SLUG}/"
     IDEALISTA_BASE           = IDEALISTA_CITY_BASE
-    IDEALISTA_SALE_CITY_BASE = f"https://www.idealista.it/vendita-case/{CITY_SLUG}-{CITY_SLUG}/"
+    IDEALISTA_SALE_CITY_BASE = f"https://www.idealista.it/vendita-case/{cfg.get('page') or f'{CITY_SLUG}-{CITY_SLUG}'}/"
     IDEALISTA_SALE_ZONE_BASE = f"https://www.idealista.it/vendita-case/{CITY_SLUG}/"
     OUTPUT_PATH              = data_dir.listings_path(CITY_KEY, "rental")
     SALE_OUTPUT_PATH         = data_dir.listings_path(CITY_KEY, "sale")
@@ -1462,8 +1463,8 @@ async def _fetch_sale_async(pages: int, area_slugs: list, max_price: int,
                     # that didn't render. The page after it settles it.
                     probing = True
 
-            if finished and area_slug and complete is not None:
-                complete[area_slug] = area_slug
+            if finished and complete is not None:
+                complete[area_slug or CITY_SLUG] = area_slug or CITY_SLUG      # no zone: the whole town
             if not area_got_results and area_slug:
                 reason = "no results — slug may be invalid or not found on Idealista.it"
                 skipped_areas.append({"name": area_slug, "reason": reason})

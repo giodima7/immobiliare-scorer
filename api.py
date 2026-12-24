@@ -1142,6 +1142,7 @@ def full_dashboard():
 
 @app.route("/manifest.json")
 @app.route("/focus_areas.json")
+@app.route("/la_maddalena_sea.json")
 @app.route("/icon-192.png")
 @app.route("/icon-512.png")
 @app.route("/favicon.svg")
@@ -4071,6 +4072,7 @@ def _supabase_autosync_watcher() -> None:
     paths = [
         (data_dir.listings_path("milano", "rental"), "rental"),
         (data_dir.listings_path("milano", "sale"), "sale"),     # sales_scan.py
+        (data_dir.listings_path("la_maddalena", "sale"), "sale"),     # sea_sales.py
     ]
     # Prime baselines from current mtime so we don't re-push on startup.
     last_mtime: dict[str, float] = {

@@ -430,6 +430,7 @@ function _stationLines(name) {
 // "[M1] 8 min · Lodi TIBB": the minutes before the name so an ellipsis
 // never eats them.
 function _metroFootHtml(l) {
+  if (isSea(l)) return _seaFootHtml(l);
   if (placeKind(l) === 'zone') return '';
   let walk = l.metro_walk_min != null ? l.metro_walk_min : null;
   if (walk == null && l.metro_nearest_dist_m != null) walk = Math.max(1, Math.round(l.metro_nearest_dist_m / 70));

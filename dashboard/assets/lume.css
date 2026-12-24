@@ -4024,7 +4024,8 @@ body:has(#savedView.is-picking:not([hidden])) .lume-toast { bottom: calc(96px + 
      instead of taking half the screen, and the Rentals drawer button goes. */
   /* Relative, not static: its panels (Must-haves, More filters) open under it,
      not under the page (2026-10-31). */
-  #saleFilterBar { position: relative; top: auto; margin: var(--s-3) var(--s-3) 0; }
+  #saleFilterBar { position: relative; top: auto !important;   /* over shell.js's inline top, meant for sticky bars */
+                   margin: var(--s-3) var(--s-3) 0; }
   body[data-tab="sales"] .mobile-filter-btn, body[data-tab="foryou"] .mobile-filter-btn,
   body[data-tab="map"][data-map="sales"] .mobile-filter-btn { display: none !important; }
   .fchips { margin: var(--s-3) var(--s-3) 0; }
@@ -4229,7 +4230,7 @@ body:has(#savedView.is-picking:not([hidden])) .lume-toast { bottom: calc(96px + 
   #saleFilterBar .fb-sort { grid-column: span 3; grid-row: 4; min-width: 0; width: auto; }
   #saleFilterBar #sMustBtn, #saleFilterBar #sMoreBtn { grid-column: span 3; grid-row: 5; width: auto; min-width: 0; }
   #saleFilterBar .fb-btn > span[data-i18n] { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
-  #saleFilterBar #sDealFilter .seg-btn { flex: 1 1 0; min-width: 0; padding: 0 6px; }
+  #saleFilterBar #sDealFilter .seg-btn { flex: 1 1 auto; min-width: 0; padding: 0 6px; }
   #saleFilterBar .fb-field input { min-width: 0; width: 100%; }
   #saleFilterBar .fb-sort select { min-width: 0; text-overflow: ellipsis; }
 }
@@ -4486,3 +4487,8 @@ body:has(#savedView.is-picking:not([hidden])) .lume-toast { bottom: calc(96px + 
 .ss-empty { margin: 4px 12px 8px; font-size: var(--text-xs); color: var(--text-secondary); }
 .ss-new { display: flex; gap: 6px; padding: 8px 6px 4px; border-top: 1px solid var(--border-light); margin-top: 4px; }
 .ss-new .input { height: 32px; flex: 1; min-width: 0; }
+
+/* ── For sale: Milan or La Maddalena (2026-12-24) ─────────────────────────── */
+.sale-place { margin-bottom: var(--s-3); }
+#saleFilterBar.is-sea .no-sea, #saleFilterBar.one-area .fb-area { display: none; }
+.foot-sea { display: inline-flex; align-items: center; gap: 4px; }

@@ -8,12 +8,62 @@
 // hold), and the mortgage payment for the down payment / rate / years set in
 // "More filters". Which areas are read: Tools → Areas for sale.
 
-let ALL_SALE = [];
-let _saleLoading = false;
-let _saleLoadPromise = null;
+let ALL_SALE = [];                 // Milan
+let ALL_SEA = [];                  // La Maddalena (sea_sales.py), loaded when picked
+const _saleLoads = {};             // place → the load in progress
 let _saleAreaMsd = null;
 const _SALE_AREA_ITEMS = [];       // neighbourhoods of the loaded sales, most listings first
-const SALE_SINCE = '2026-10-18';   // first sales sweep: nothing is "new" that day
+// Where: Milan, or La Maddalena (2026-12-24, the user: a summer place, only to
+// buy). `since` = the first sweep: nothing is "new" that day.
+const SALE_PLACES = { milano: { since: '2026-10-18' }, la_maddalena: { since: '2026-12-25' } };
+let salePlace = Storage.get('salePlace', 'milano') in SALE_PLACES ? Storage.get('salePlace', 'milano') : 'milano';
+const isSea = l => l?.city === 'la_maddalena';
+const atSea = () => salePlace === 'la_maddalena';
+const allSaleRows = () => [...ALL_SALE, ...ALL_SEA];
+// What the tab (and the Map on sales) works on: the picked place — or, on a
+// shared collection's link, both.
+const saleRows = () => window.sharedCollection?.kind === 'sale' ? allSaleRows() : atSea() ? ALL_SEA : ALL_SALE;
+const _saleSince = l => SALE_PLACES[isSea(l) ? 'la_maddalena' : 'milano'].since;
+
+function setSalePlace(place) {
+  if (!(place in SALE_PLACES) || place === salePlace) return;
+  salePlace = place;
+  Storage.set('salePlace', place);
+  _saleIdQuery = '';
+  _toggleSalePanel(null);
+  _setSaleAreaItems();
+  if (saleRows().length) renderSales(); else loadSales();
+}
+
+// Beaches and the ferry landing (la_maddalena_sea.json, from OpenStreetMap).
+let _SEA = null;
+async function _loadSea() {
+  if (_SEA) return;
+  try { _SEA = await fetch('la_maddalena_sea.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : null); } catch { /* no distances */ }
+}
+function _metresTo(l, p) {
+  const r = Math.PI / 180, x = (p.lng - l.longitude) * r * Math.cos((+l.latitude + p.lat) / 2 * r);
+  return 6371000 * Math.hypot(x, (p.lat - l.latitude) * r);
+}
+// {port, beach} in straight-line metres, and the beach's name when it has one.
+function seaDistances(l) {
+  if (!_SEA || !l.latitude || !l.longitude) return null;
+  const near = _SEA.beaches.map(b => ({ b, m: _metresTo(l, b) })).sort((a, b) => a.m - b.m)[0];
+  return { port: _metresTo(l, _SEA.port), beach: near.m, beachName: near.b.name };
+}
+// "12 min" on foot (the zones' own detour and pace), "2,4 km" past half an hour.
+function _seaWalk(m) {
+  const way = m * (MY_CORE?.detour || 1.3), min = Math.max(1, Math.round(way / (MY_CORE?.m_per_min || 80)));
+  return min <= 30 ? t('card.min', { n: min }) : `${fmt1(way / 1000)} km`;
+}
+// The card's bottom row: beach and ferry, where Milan has the metro.
+function _seaFootHtml(l) {
+  const d = seaDistances(l);
+  if (!d) return '';
+  const about = placeKind(l) === 'exact' ? '' : '~';
+  const one = (ic, m, k) => `<span class="foot-sea" title="${escapeHtml(t(k, { d: about + _seaWalk(m) }))}">${icon(ic)}${escapeHtml(about + _seaWalk(m))}</span>`;
+  return one('beach', d.beach, 'sea.beach_tip') + one('anchor', d.port, 'sea.port_tip');
+}
 
 const SALE_DEFAULTS = { areas: [], maxPrice: 0, minRooms: 0, minSqm: 0, deal: '', sort: 'score',
                         down: 20, rate: 3.5, years: 25, condition: '', listed: '', source: '',
@@ -22,18 +72,27 @@ const SALE_DEFAULTS = { areas: [], maxPrice: 0, minRooms: 0, minSqm: 0, deal: ''
 // Find by ID: looking for one flat, not a standing filter — not saved.
 let _saleIdQuery = '';
 // The Must-haves that make sense for a flat to buy (filters.js, loaded later).
-const _saleMusts = () => SALE_MUST_KEYS.map(k => RENT_MUST_BY_KEY[k]);
+const _saleMusts = () => (atSea() ? SEA_MUST_KEYS : SALE_MUST_KEYS).map(k => RENT_MUST_BY_KEY[k]);
 
+// La Maddalena keeps its own filters; the mortgage terms are the same everywhere.
 function saleFilters() {
-  const f = Object.assign({}, SALE_DEFAULTS, Storage.get('saleFilters', {}) || {});
+  const milan = Storage.get('saleFilters', {}) || {};
+  const { down = SALE_DEFAULTS.down, rate = SALE_DEFAULTS.rate, years = SALE_DEFAULTS.years } = milan;
+  const f = Object.assign({}, SALE_DEFAULTS, atSea() ? { ...(Storage.get('saleFiltersSea', {}) || {}), down, rate, years, myZones: '' } : milan);
   if (!Array.isArray(f.areas)) f.areas = [];
   if (!Array.isArray(f.must)) f.must = [];
   delete f.area;                    // the old "my areas" switch
   if (typeof zoneScopeOf === 'function') f.myZones = zoneScopeOf(f.myZones);   // '' · 'ab' · 'a' (true before 2026-12-13)
   return f;
 }
+function _storeSaleFilters(f) {
+  if (!atSea()) { Storage.set('saleFilters', f); return; }
+  const { down, rate, years, ...rest } = f;
+  Storage.set('saleFiltersSea', rest);
+  Storage.set('saleFilters', { ...(Storage.get('saleFilters', {}) || {}), down, rate, years });
+}
 function _setSaleFilters(patch) {
-  Storage.set('saleFilters', Object.assign(saleFilters(), patch));
+  _storeSaleFilters(Object.assign(saleFilters(), patch));
   renderSales();
 }
 
@@ -57,34 +116,47 @@ function mortgagePayment(price, f, p) {
 }
 const _round10 = v => Math.round(v / 10) * 10;
 
-function loadSales() {
-  if (!_saleLoadPromise) _saleLoadPromise = _loadSalesNow().finally(() => { _saleLoadPromise = null; });
-  return _saleLoadPromise;
+function loadSales(place = null) {
+  if (!place) {
+    if (window.sharedCollection?.kind !== 'sale') return loadSales(salePlace);
+    return Promise.all(Object.keys(SALE_PLACES).map(loadSales));     // a shared link may hold both
+  }
+  if (!_saleLoads[place]) {
+    _saleLoads[place] = _loadSalesNow(place).finally(() => { delete _saleLoads[place]; });
+    renderSales();
+  }
+  return _saleLoads[place];
 }
 
-async function _loadSalesNow() {
-  _saleLoading = true;
-  renderSales();
+async function _loadSalesNow(place) {
+  const sea = place === 'la_maddalena' ? _loadSea() : null;
   let raw = null;
-  if (typeof IS_LIVE !== 'undefined' && IS_LIVE) {
+  await LIVE_KNOWN;
+  if (IS_LIVE) {
     try {
-      const resp = await fetch('/sales?city=milano');
+      const resp = await fetch('/sales?city=' + place);
       if (resp.ok) raw = await resp.json();
     } catch { /* fall through to Supabase */ }
   }
   if ((!raw || !raw.length) && typeof SupabaseClient !== 'undefined' && SupabaseClient.configured) {
-    raw = await SupabaseClient.fetchAll('sale');
+    raw = await SupabaseClient.fetchAll('sale', { city: place });
   }
+  await sea;
   // Same flat on both sites → one card (the dashboard's own dedup, by price).
-  ALL_SALE = _dedupListings((raw || []).filter(l => !l.is_stale && !l.excluded && !l.is_auction
-                                                  && !l.is_nuda_proprieta && l.price), false);
-  const n = {};
-  for (const l of ALL_SALE) if (l.neighbourhood) n[l.neighbourhood] = (n[l.neighbourhood] || 0) + 1;
-  _SALE_AREA_ITEMS.splice(0, _SALE_AREA_ITEMS.length,
-    ...Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, c]) => ({ key: k, label: `${k} · ${fmt(c)}` })));
-  _saleLoading = false;
+  const rows = _dedupListings((raw || []).filter(l => !l.is_stale && !l.excluded && !l._excluded && !l.is_auction
+                                                    && !l.is_nuda_proprieta && l.price), false);
+  if (place === 'la_maddalena') { for (const l of rows) l.city = place; ALL_SEA = rows; } else ALL_SALE = rows;
+  _setSaleAreaItems();
+  delete _saleLoads[place];
   renderSales();
   if (typeof activeTab !== 'undefined' && activeTab === 'foryou' && typeof renderForYou === 'function') renderForYou();
+}
+
+function _setSaleAreaItems() {
+  const n = {};
+  for (const l of saleRows()) if (l.neighbourhood) n[l.neighbourhood] = (n[l.neighbourhood] || 0) + 1;
+  _SALE_AREA_ITEMS.splice(0, _SALE_AREA_ITEMS.length,
+    ...Object.entries(n).sort((a, b) => b[1] - a[1]).map(([k, c]) => ({ key: k, label: `${k} · ${fmt(c)}` })));
 }
 
 // ── Filter bar ───────────────────────────────────────────────────────────────
@@ -127,6 +199,8 @@ function _initSaleBar() {
   el('sMaxMetro')?.addEventListener('change', e => _setSaleFilters({ maxMetro: e.target.value }));
   el('sMinEnergy')?.addEventListener('change', e => _setSaleFilters({ minEnergy: e.target.value }));
   el('sMinPhoto')?.addEventListener('change', e => _setSaleFilters({ minPhoto: e.target.value }));
+  document.querySelectorAll('#sPlace [data-splace]').forEach(b =>
+    b.addEventListener('click', () => setSalePlace(b.dataset.splace)));
   document.querySelectorAll('#sDealFilter [data-sdeal]').forEach(b =>
     b.addEventListener('click', () => _setSaleFilters({ deal: b.dataset.sdeal })));
   document.querySelectorAll('#sSourceFilter [data-ssource]').forEach(b =>
@@ -180,6 +254,11 @@ function _syncSaleBar(f) {
     b.setAttribute('aria-pressed', String(on));
   });
   seg('#sDealFilter [data-sdeal]', 'sdeal', f.deal);
+  seg('#sPlace [data-splace]', 'splace', salePlace);
+  // No rents, metro or zones by the sea; areas only when there are a few.
+  document.getElementById('saleFilterBar')?.classList.toggle('is-sea', atSea());
+  document.getElementById('saleFilterBar')?.classList.toggle('one-area', atSea() && _SALE_AREA_ITEMS.length < 3);
+  for (const o of document.querySelectorAll('#sSortSelect option[value="yield"]')) o.hidden = o.disabled = atSea();
   seg('#sSourceFilter [data-ssource]', 'ssource', f.source);
   if (_saleAreaMsd) _saleAreaMsd.setSelected(f.areas);
   const nMore = _saleChips(f).filter(c => ['condition', 'listed', 'source', 'minFloor', 'maxMetro', 'minEnergy', 'minScore', 'idQuery'].includes(c.key)).length;
@@ -193,7 +272,7 @@ function _syncSaleBar(f) {
   // Tiles with "N · +M not known yet" over what the other filters keep.
   const grid = document.getElementById('sMustGrid');
   if (grid) {
-    const base = ALL_SALE.filter(l => _saleMatches(l, { ...f, must: [] }));
+    const base = saleRows().filter(l => _saleMatches(l, { ...f, must: [] }));
     renderMustGrid(grid, mustCounts(base, _saleMusts()), new Set(f.must), _saleMusts());
   }
 }
@@ -228,7 +307,7 @@ function _renderSaleChips(f, shown) {
     `<button type="button" class="fchip" data-sclear="${esc(c.key)}" aria-label="${esc(t('chip.remove') + ': ' + c.label)}">${esc(c.label)}${icon('x')}</button>`).join('')
     + (chips.length ? `<button type="button" class="btn btn-ghost btn-sm" data-sclear="all">${esc(t('filter.clear_filters'))}</button>` : '')
     + `<span class="fchips-count"><strong>${fmt(shown)}</strong> ${esc(t(shown === 1 ? 'sale.flat' : 'sale.flats'))}</span>`
-    + `<button type="button" class="btn btn-ghost btn-sm" data-ss-menu="sale">${icon('bookmark')}<span>${escapeHtml(t('ss.button'))}${(n => n ? ' · ' + n : '')(savedSearches('sale').length)}</span></button>`;
+    + (atSea() ? '' : `<button type="button" class="btn btn-ghost btn-sm" data-ss-menu="sale">${icon('bookmark')}<span>${escapeHtml(t('ss.button'))}${(n => n ? ' · ' + n : '')(savedSearches('sale').length)}</span></button>`);
 }
 
 function _clearSaleFilter(key) {
@@ -240,7 +319,7 @@ function _clearSaleFilter(key) {
   }
   if (key === 'all') {
     const f = saleFilters();   // the mortgage inputs and the sort are settings, not filters
-    Storage.set('saleFilters', Object.assign({}, SALE_DEFAULTS, { sort: f.sort, down: f.down, rate: f.rate, years: f.years }));
+    _storeSaleFilters(Object.assign({}, SALE_DEFAULTS, { sort: f.sort, down: f.down, rate: f.rate, years: f.years }));
     _saleAreaMsd?.clear();
     renderSales();
     return;
@@ -312,18 +391,19 @@ function renderSales() {
   const f = saleFilters();
   _syncSaleBar(f);
   const esc = escapeHtml;
-  if (_saleLoading && !ALL_SALE.length) {
+  const all = saleRows();
+  if (_saleLoads[salePlace] && !all.length) {
     _renderSaleChips(f, 0);
     grid.innerHTML = `<div class="empty-state">${esc(t('sale.loading'))}</div>`;
     return;
   }
-  const rows = _saleSorted(ALL_SALE.filter(l => _saleMatches(l, f)), f);
+  const rows = _saleSorted(all.filter(l => _saleMatches(l, f)), f);
   _renderSaleChips(f, rows.length);
   if (window.sharedCollection?.kind === 'sale') renderSharedCollectionBanner(rows.length, window.sharedCollection.listing_ids.length);
   if (activeTab === 'map' && _mapDataType === 'sales') _mapRender();
   if (!rows.length) {
-    grid.innerHTML = `<div class="empty-state">${esc(t(ALL_SALE.length ? 'sale.none' : 'sale.empty'))}
-      ${ALL_SALE.length && _saleChips(f).length ? `<button type="button" class="btn btn-secondary btn-sm" data-sclear-grid>${esc(t('filter.clear_filters'))}</button>` : ''}</div>`;
+    grid.innerHTML = `<div class="empty-state">${esc(t(all.length ? 'sale.none' : atSea() ? 'sea.empty' : 'sale.empty'))}
+      ${all.length && _saleChips(f).length ? `<button type="button" class="btn btn-secondary btn-sm" data-sclear-grid>${esc(t('filter.clear_filters'))}</button>` : ''}</div>`;
     grid.querySelector('[data-sclear-grid]')?.addEventListener('click', () => _clearSaleFilter('all'));
     return;
   }
@@ -359,7 +439,18 @@ function _saleAppendBatch(f = saleFilters()) {
 }
 
 // ── Card ─────────────────────────────────────────────────────────────────────
+// What the price was set against: similar flats, or the official range alone.
+const saleDeltaTip = l => l.comps_sale_n ? t('sale.delta_tip', { n: l.comps_sale_n }) : t('sale.omi_tip');
+// The street without the town's name: "Via Garibaldi".
+function _saleStreet(l) {
+  return l.address ? formatAddress(String(l.address).replace(isSea(l) ? /,?\s*la maddalena\b.*$/i : /,?\s*milano\s*$/i, '')) : '';
+}
+// By the sea nearly every listing's area is the town itself: the street leads.
+function _saleZone(l) {
+  return isSea(l) && /^la maddalena$/i.test((l.neighbourhood || '').trim()) ? '' : l.neighbourhood;
+}
 function _saleTitle(l) {
+  if (isSea(l)) return formatAddress(_saleZone(l)) || _saleStreet(l) || (l.title || '').trim() || '–';
   return formatAddress(l.neighbourhood) || (l.address ? formatAddress(l.address) : '') || (l.title || '').trim() || '–';
 }
 
@@ -367,12 +458,12 @@ function _saleDeltaHtml(l) {
   const dp = l.comps_sale_delta_pct;
   if (dp == null) return '';
   const tone = dp <= -5 ? 'good' : dp >= 5 ? 'bad' : 'at';
-  return `<span class="deal-delta tone-${tone}" title="${escapeHtml(t('sale.delta_tip', { n: l.comps_sale_n || 0 }))}">${escapeHtml(Math.abs(dp) < 1 ? t('card.in_line') : t('sale.vs_nearby', { pct: fmtPct(dp) }))}</span>`;
+  return `<span class="deal-delta tone-${tone}" title="${escapeHtml(saleDeltaTip(l))}">${escapeHtml(Math.abs(dp) < 1 ? t('card.in_line') : t('sale.vs_nearby', { pct: fmtPct(dp) }))}</span>`;
 }
 
 function _saleSeenMeta(l) {
   // Everything was first seen on the first sweep: no "new today" for those.
-  if (!l.first_seen_date || l.first_seen_date <= SALE_SINCE) return '';
+  if (!l.first_seen_date || l.first_seen_date <= _saleSince(l)) return '';
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const d = new Date(l.first_seen_date); d.setHours(0, 0, 0, 0);
   const days = Math.round((today - d) / 86400000);
@@ -420,7 +511,7 @@ const LONG_ONLINE_SALE_DAYS = 180;
 function _saleFreshHtml(l) {
   const d = daysOnline(l);
   if (d != null && d > LONG_ONLINE_SALE_DAYS) return _freshFootHtml(l, LONG_ONLINE_SALE_DAYS);
-  if (!l.first_seen_date || l.first_seen_date <= SALE_SINCE) return '';
+  if (!l.first_seen_date || l.first_seen_date <= _saleSince(l)) return '';
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const day = new Date(l.first_seen_date); day.setHours(0, 0, 0, 0);
   const days = Math.round((today - day) / 86400000);
@@ -431,16 +522,16 @@ function _saleFreshHtml(l) {
 function saleCardHtml(l, f, opts = {}) {
   const esc = escapeHtml;
   const psqm = l.ask_psqm || (l.sqm ? Math.round(l.price / l.sqm) : null);
-  const isNew = l.first_seen_date && l.first_seen_date > SALE_SINCE
+  const isNew = l.first_seen_date && l.first_seen_date > _saleSince(l)
     && (Date.now() - new Date(l.first_seen_date)) / 86400000 <= 3;
   const site = siteName(l.source);
   const id = esc(String(l.id));
   const title = _saleTitle(l);
-  const street = l.address ? formatAddress(String(l.address).replace(/,?\s*milano\s*$/i, '')) : '';
+  const street = _saleStreet(l);
   const others = alsoOnSites(l) ? alsoOnSites(l).split(', ').length : 0;
   const openLabel = (site === 'Casa.it' ? site : site.replace('.it', '')) + (others ? ` +${others}` : '');
   const topRight = _priceCutBadge(l) || (isNew ? `<span class="card-photo-new-badge">${esc(t('badge.new'))}</span>` : '');
-  const vs = _vsNearbyHtml(l.comps_sale_delta_pct, t('sale.delta_tip', { n: l.comps_sale_n || 0 }));
+  const vs = _vsNearbyHtml(l.comps_sale_delta_pct, saleDeltaTip(l));
   return `<article class="card sale-card" data-listing-id="${id}" data-card-open="sale">
     ${l.thumbnail ? `<div class="card-photo" data-photo-id="${id}"><div class="card-photo-wrap" data-open-sale="${id}" aria-label="${esc(t('card.details') + ': ' + title)}"><div class="card-photo-track"><img class="card-thumb" src="${_safeUrl(l.thumbnail)}" alt="" loading="lazy" draggable="false"></div>${topRight}</div>${(l.photo_count || 0) !== 1 ? `
        <button type="button" class="card-photo-nav prev" data-photo-step="-1" aria-label="${esc(t('pv.prev'))}" tabindex="-1">${icon('chevron-left')}</button>
@@ -471,7 +562,7 @@ function saleCardHtml(l, f, opts = {}) {
 
 // ── Details (the rentals' #listingModal, with sale content) ─────────────────
 function openSaleModal(id) {
-  const l = ALL_SALE.find(x => String(x.id) === String(id));
+  const l = allSaleRows().find(x => String(x.id) === String(id));
   const box = document.getElementById('listingModal');
   if (!l || !box) return;
   _lmListing = l;
@@ -507,6 +598,7 @@ function saleModalHtml(l) {
 // (with its terms), condo fees, the monthly total, renting a similar flat,
 // and the gap; the yield as one quiet line under it.
 function _saleOwnTableHtml(l, f) {
+  if (isSea(l)) return _seaCostTableHtml(l, f);
   const esc = escapeHtml;
   const pay = _round10(mortgagePayment(l.price, f));
   if (!pay) return '';
@@ -538,6 +630,34 @@ function _saleOwnTableHtml(l, f) {
   const yieldLine = y ? `<div class="lm-yield">${esc(t('sale.yield_line', { g: fmt1(y) }))}${known && rent ? esc(t('sale.yield_net', { n: fmt1((rent - condo) * 12 / l.price * 100) })) : ''}</div>` : '';
   return `<section class="lm-sec" id="lmOwn"><h3 class="lm-sec-title">${esc(t('sale.own_vs_rent'))}</h3>
     <table class="lm-costs lm-own">${rows}</table>${yieldLine}<div class="lm-fine">${esc(t('sale.estimate_note'))}</div></section>`;
+}
+
+// La Maddalena: what buying it costs, as a second home — no renting it out to
+// set it against. The two taxes run on the cadastral value, which no listing
+// states: given per €100 of rendita, with the rendita to ask for.
+//   registration tax, from a private seller: rendita × 1.05 × 120 × 9 % (at least €1,000)
+//   IMU a year: rendita × 1.05 × 160 × the town's rate, 1.06 % at the ordinary most
+const SEA_REG_PER_100 = 100 * 1.05 * 120 * 0.09;      // 1,134
+const SEA_IMU_PER_100 = 100 * 1.05 * 160 * 0.0106;    // 178
+function _seaCostTableHtml(l, f) {
+  const esc = escapeHtml, pay = _round10(mortgagePayment(l.price, f)), down = saleDown(l.price, f);
+  const condo = Number(l.spese_condominiali || l.condominium_fees) || 0;
+  const known = condo > 0 || l.condo_included === true;
+  const row = (k, v, cls = '') => `<tr class="${cls}"><td>${k}</td><td>${v}</td></tr>`;
+  const sub = s => `<tr class="is-sub"><td colspan="2">${s}</td></tr>`;
+  let rows = '';
+  if (pay) {
+    rows += row(esc(t('sale.t_payment')), `€${fmt(pay)}`);
+    rows += sub(`${esc(t('sale.t_payment_sub', { down: fmt(Math.round(down)), p: fmt(Math.round(down / l.price * 100)), rate: fmt1(f.rate), years: fmt(f.years) }))} · <button type="button" class="btn-link" data-sale-mortgage>${esc(t('sale.change'))}</button>`);
+  }
+  rows += row(esc(t('sale.condo_row')), known ? `€${fmt(condo)}` : `<span class="lm-muted">${esc(t('cost.not_stated'))}</span>`, known ? '' : 'is-muted');
+  if (pay) rows += row(esc(t('sale.to_own_row')), known ? `€${fmt(_round10(pay + condo))}` : `€${fmt(pay)} + ${_unkHtml(t('own.condo'))}`, 'is-total');
+  rows += row(esc(t('sea.reg_tax')), esc(t('sea.per_100', { v: fmt(Math.round(SEA_REG_PER_100)) })));
+  rows += sub(esc(t('sea.reg_tax_sub')));
+  rows += row(esc(t('sea.imu')), esc(t('sea.per_100', { v: fmt(Math.round(SEA_IMU_PER_100)) })));
+  rows += sub(esc(t('sea.imu_sub')));
+  return `<section class="lm-sec" id="lmOwn"><h3 class="lm-sec-title">${esc(t('sea.costs'))}</h3>
+    <table class="lm-costs lm-own">${rows}</table><div class="lm-fine">${esc(t('sea.costs_note'))}</div></section>`;
 }
 
 // ── Tools → Areas for sale ───────────────────────────────────────────────────

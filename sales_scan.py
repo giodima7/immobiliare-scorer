@@ -129,9 +129,10 @@ def sales_due(source: str) -> bool:
 # ── Sweeps ───────────────────────────────────────────────────────────────────
 
 async def _sweep_immobiliare(browser, areas: list, max_price: int, min_rooms: int,
-                             delay: float = 2.5) -> tuple:
-    """Every page of each sale macro-area. → (rows, {area: area} read to the
-    last page, page loads)."""
+                             delay: float = 2.5, city: str = "milano", label: str = "Milano",
+                             base: str = "https://www.immobiliare.it/vendita-case/milano/") -> tuple:
+    """Every page of each sale macro-area (base + area; sea_sales.py passes
+    another town). → (rows, {area: area} read to the last page, page loads)."""
     from browser_session import PageTimeout, timed
     from fetch_listings import parse_listing
     rows, complete, loads = [], {}, 0
@@ -140,10 +141,12 @@ async def _sweep_immobiliare(browser, areas: list, max_price: int, min_rooms: in
         finished = False
         print(f"\n    sale area: {area}", end="", flush=True)
         for page in range(1, 61):
-            params = {"prezzoMassimo": max_price, "localiMinimo": min_rooms}
+            params = {"prezzoMassimo": max_price}
+            if min_rooms:
+                params["localiMinimo"] = min_rooms
             if page > 1:
                 params["pag"] = page
-            url = f"https://www.immobiliare.it/vendita-case/milano/{area}/?{urlencode(params)}"
+            url = f"{base}{area}/?{urlencode(params)}"
             data = None
             for attempt in (1, 2):
                 try:
@@ -172,7 +175,7 @@ async def _sweep_immobiliare(browser, areas: list, max_price: int, min_rooms: in
                 break
             seen_here |= ids
             for item in results:
-                l = parse_listing(item, "milano", "Milano")
+                l = parse_listing(item, city, label)
                 if l:
                     l["source"], l["scan_area"] = "sale", area
                     rows.append(l)
@@ -200,8 +203,8 @@ async def _sweep_idealista(browser, zones: list, max_price: int, min_rooms: int)
 # ── Merge ────────────────────────────────────────────────────────────────────
 
 @contextlib.contextmanager
-def _locked():
-    with open(SALES_PATH.with_suffix(SALES_PATH.suffix + ".lock"), "w") as fh:
+def _locked(path: Path = SALES_PATH):
+    with open(path.with_suffix(path.suffix + ".lock"), "w") as fh:
         fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
         try:
             yield

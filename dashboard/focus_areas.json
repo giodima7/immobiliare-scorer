@@ -135,6 +135,11 @@
     "max_price": 450000,
     "max_ad_days": 730
   },
+  "sea": {
+    "_doc": "La Maddalena, flats for sale (sea_sales.py, 2026-12-24): the whole town, once a day per site, up to max_price and from min_sqm. \"off\": true stops the sweep.",
+    "max_price": 300000,
+    "min_sqm": 45
+  },
   "sales": {
     "_doc": "Sales (compravendita) scanned in these areas only: Immobiliare macro-areas and Idealista (sub)zones covering the focus areas, filtered by max price and min rooms.",
     "max_price": 800000,

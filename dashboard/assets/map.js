@@ -154,7 +154,7 @@ function _renderVisibleMarkers() {
 function _getMapData() {
   if (_mapDataType === 'sales') {
     const f = saleFilters();
-    return ALL_SALE.filter(l => _saleMatches(l, f));
+    return saleRows().filter(l => _saleMatches(l, f));
   }
   return applyRentFilters(ALL_RENT, getRentFilters());
 }
@@ -168,7 +168,7 @@ function _mapShow() {
     b.setAttribute('aria-pressed', String(on));
   });
   _mapPlaceSaleBar();
-  if (_mapDataType === 'sales') { if (ALL_SALE.length) renderSales(); else loadSales(); return; }
+  if (_mapDataType === 'sales') { if (saleRows().length) renderSales(); else loadSales(); return; }
   if (ALL_RENT.length) _mapRender();
   else loadRentals().then(() => { if (activeTab === 'map') _mapRender(); });
 }
@@ -302,8 +302,11 @@ const _CITY_MAP_BBOXES = {
   milano:       [45.38,  9.02, 45.56,  9.32],
   roma:         [41.75, 12.30, 42.00, 12.70],
   napoli:       [40.78, 14.14, 40.92, 14.38],
-  la_maddalena: [41.17,  9.35, 41.25,  9.47],
+  la_maddalena: [41.20,  9.36, 41.265, 9.49],
 };
+// The town on the map: For sale has La Maddalena too.
+const _mapCity = () => _mapDataType === 'sales' ? salePlace
+  : (typeof currentCity === 'string' && currentCity) || 'milano';
 
 function _coordsInsideCity(lat, lng, city) {
   const bb = _CITY_MAP_BBOXES[city] || _CITY_MAP_BBOXES.milano;
@@ -322,7 +325,7 @@ function _mapRender() {
   //      (instead of a real polygon match) are also dropped — that's
   //      where geocoder-drifted suburb addresses end up even when
   //      their coords technically fall inside the loose bbox.
-  const _city = (typeof currentCity === 'string' && currentCity) || 'milano';
+  const _city = _mapCity();
   _mapAllListings = _getMapData().filter(l => {
     const lat = l.latitude ?? l.lat;
     const lng = l.longitude ?? l.lng ?? l.lon;
@@ -335,7 +338,9 @@ function _mapRender() {
     // all indicate the address didn't actually polygon-match — drop
     // them. Listings without any omi_source (older rows) keep working
     // because the bbox check above handles the obvious suburbs.
-    const src = (l.omi_source || '').toLowerCase();
+    // (La Maddalena: the zones stop short of the shore, so the town's edges
+    // fall outside them; its box is tight enough.)
+    const src = _city === 'la_maddalena' ? '' : (l.omi_source || '').toLowerCase();
     if (src.includes('centroid') || src === 'failed' || src === 'no_coordinates') {
       return false;
     }
@@ -397,8 +402,8 @@ const _PRICE_STEP = 4;                 // screen px per surface pixel (smoothed 
 let _pricePoints = null, _priceAnchors = null, _priceKey = '';
 
 function _priceSource() {
-  const _city = (typeof currentCity === 'string' && currentCity) || 'milano';
-  const rows = _mapDataType === 'sales' ? ALL_SALE : ALL_RENT;
+  const _city = _mapCity();
+  const rows = _mapDataType === 'sales' ? saleRows() : ALL_RENT;
   return rows.filter(l => !l.is_stale && !l.excluded && l.latitude && l.longitude
                        && l.geo_precision !== 'metro' && l.geo_precision !== 'zone'
                        && _coordsInsideCity(l.latitude, l.longitude, _city));
@@ -421,7 +426,7 @@ function _price60(v) {
 // The listings as {lat, lng, v}, outliers clipped to the 2nd–98th percentile;
 // the colour anchors at the city's quantiles. Rebuilt when the data changes.
 function _pricePrep() {
-  const src = _priceSource(), key = `${_mapDataType}:${src.length}:${isDarkTheme()}`;
+  const src = _priceSource(), key = `${_mapDataType}:${_mapCity()}:${src.length}:${isDarkTheme()}`;
   if (key === _priceKey && _pricePoints) return;
   const pts = [];
   for (const l of src) {

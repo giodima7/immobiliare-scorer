@@ -141,7 +141,7 @@ async function shareListing(listingId, ev) {
   // Look up the listing in the lexically-scoped ALL_RENT — it's defined as
   // `let` in this script, not attached to `window`.
   const idStr = String(listingId);
-  const all   = [...(typeof ALL_RENT !== 'undefined' ? ALL_RENT : []), ...(typeof ALL_SALE !== 'undefined' ? ALL_SALE : [])];
+  const all   = [...(typeof ALL_RENT !== 'undefined' ? ALL_RENT : []), ...(typeof ALL_SALE !== 'undefined' ? allSaleRows() : [])];
   const listing = all.find(l => String(l.id) === idStr);
 
   // Prefer the original source URL (Immobiliare or Idealista); fall back to
@@ -349,9 +349,10 @@ function _savedMigrate() {
 async function _savedListings(ids, kind) {
   let byId;
   if (kind === 'sale') {
-    if (!ALL_SALE.length && typeof loadSales === 'function') await loadSales();
-    byId = new Map(ALL_SALE.map(l => [String(l.id), l]));
-    for (const l of ALL_SALE) for (const a of l.also_on || []) if (a.id != null && !byId.has(String(a.id))) byId.set(String(a.id), l);
+    if (!ALL_SALE.length && typeof loadSales === 'function') await loadSales('milano');
+    if (!ALL_SEA.length && ids.some(i => !ALL_SALE.some(l => String(l.id) === i))) await loadSales('la_maddalena');
+    byId = new Map(allSaleRows().map(l => [String(l.id), l]));
+    for (const l of allSaleRows()) for (const a of l.also_on || []) if (a.id != null && !byId.has(String(a.id))) byId.set(String(a.id), l);
   } else {
     byId = new Map(ALL_RENT.map(x => [String(x.id), x]));
     for (const l of ALL_RENT) for (const a of l.also_on || []) if (a.id != null && !byId.has(String(a.id))) byId.set(String(a.id), l);
@@ -701,7 +702,7 @@ function exitSharedCollection() {
   document.querySelector('.shared-collection-banner')?.remove();
   // Re-render whatever tab is active so the dataset un-filters
   if (typeof renderRentals === 'function') renderRentals();
-  if (ALL_SALE.length && typeof renderSales === 'function') renderSales();
+  if (saleRows().length && typeof renderSales === 'function') renderSales();
 }
 
 function renderSharedCollectionBanner(visibleCount, totalRequested) {
