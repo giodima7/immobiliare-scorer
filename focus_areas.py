@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from datetime import date
 from pathlib import Path
 
 import data_dir
@@ -109,8 +110,13 @@ def tier(l: dict) -> "str | None":
     areas, None outside both. A pin that is only the middle of a
     neighbourhood or a metro stop never makes an A: Idealista's "Navigli -
     Porta Genova" is pinned 2 minutes from Conca del Naviglio, and 1 of its
-    210 ads with a house number is in zone A (2026-12-24)."""
+    210 ads with a house number is in zone A (2026-12-24).
+    Past max_min minutes from every heart it is neither, whatever the site
+    calls the place: "Solari" reaches Piazza Napoli, 30 minutes away
+    (2026-12-24, the user: "massimo 20 minuti, se no è troppo lontano")."""
     w = walk(l)
+    if w is not None and w[0] > float(core().get("max_min") or 9e9):
+        return None
     if w is not None and w[0] <= float(core().get("walk_min") or 0):
         return "B" if place_kind(l) in ("zone", "metro") else "A"
     return "B" if _in_areas(l) else None
@@ -184,15 +190,34 @@ def place_kind(l: dict) -> str:
     return "about" if src == "casait" else "exact"
 
 
+def old_ad(l: dict, c: dict | None = None) -> "str | None":
+    """The date an ad has been online since, when that is more than
+    max_ad_days ago — a flat nobody takes for years is let already or bait
+    (2026-12-24, Immobiliare 84509812: online since December 2020, the best
+    "real home" for sale, and the agency never answered the user). None when
+    newer or when no copy states a date."""
+    since = l.get("ad_since") or l.get("published_date")
+    if not since:
+        return None
+    c = criteria() if c is None else c
+    if not c.get("max_ad_days"):
+        return None
+    try:
+        days = (date.today() - date.fromisoformat(str(since)[:10])).days
+    except ValueError:
+        return None
+    return str(since)[:10] if days > c["max_ad_days"] else None
+
+
 def fits_criteria(l: dict, c: dict | None = None) -> bool:
     """A live flat the user would live in (focus_areas.json "criteria"): a
     focus area, the size, the floor (unknown passes, a raised ground floor is
     no first floor), the budget — all-in rent for a rental, price for a
-    sale."""
+    sale — and not an ad online for years (old_ad)."""
     c = criteria() if c is None else c
     if not c or l.get("is_stale") or l.get("excluded") or l.get("_excluded") or not in_focus(l):
         return False
-    if (l.get("sqm") or 0) < (c.get("min_sqm") or 0):
+    if (l.get("sqm") or 0) < (c.get("min_sqm") or 0) or old_ad(l, c):
         return False
     if l.get("floor_n") is not None and l["floor_n"] < (c.get("min_floor") or -99):
         return False

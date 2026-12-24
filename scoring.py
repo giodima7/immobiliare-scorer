@@ -2485,6 +2485,12 @@ def _photo_features(r: dict, to_redo: bool = False, l: dict | None = None) -> di
                  bathroom_window=r.get("bathroom_window"), casa_vera=casa_vera(r, to_redo))
     if r.get("casa_vera_user"):                  # the user's own verdict wins
         f.update(casa_vera=r["casa_vera_user"], casa_vera_by_user=True)
+    # Online for years: the verdict stays in Details, the card and the filter
+    # leave it out (dashboard homeVerdict).
+    from focus_areas import old_ad
+    since = old_ad(l) if l and f else None
+    if since:
+        f["old_ad"] = since
     return f or None
 
 

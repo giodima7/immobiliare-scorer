@@ -419,17 +419,23 @@ def stamp_dup_groups(listings: list, pool: list, comps_index: dict) -> int:
     floor within DUP_MAX_M). The dashboard shows one card per group (2026-10-18:
     1,484 Immobiliare–Idealista pairs were two cards). The key is the lowest
     listing id of the group, so it stays put across runs. Returns how many
-    of `listings` are in a group."""
+    of `listings` are in a group.
+    ad_since: the latest publication date among the flat's live copies — only
+    Immobiliare and Subito state one, so an Idealista copy takes its twin's
+    (focus_areas.old_ad)."""
     group_of = comps_index.get("group_of") or {}
     members: dict = {}
     for l in pool:
         g = group_of.get(id(l))
         if g is not None:
-            members.setdefault(g, []).append(str(l.get("id")))
+            members.setdefault(g, []).append(l)
     n = 0
     for l in listings:
         g = group_of.get(id(l))
-        l["dup_group"] = min(members[g]) if g is not None and len(members.get(g, ())) > 1 else None
+        copies = members.get(g, ()) if g is not None else ()
+        l["dup_group"] = min(str(x.get("id")) for x in copies) if len(copies) > 1 else None
+        l["ad_since"] = max((str(x["published_date"])[:10] for x in (l, *copies)
+                             if x.get("published_date") and (x is l or not x.get("is_stale"))), default=None)
         n += l["dup_group"] is not None
     return n
 

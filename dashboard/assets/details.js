@@ -624,6 +624,7 @@ function _lmKnowHtml(l, kind) {
     if (pf.entrance) bits.push(t('cv.entrance'));
     if (pf.wardrobes === 'large') bits.push(t('cv.wardrobes'));
     if (pf.bathroom_window != null) bits.push(t(pf.bathroom_window ? 'cv.bath_window' : 'cv.bath_blind'));
+    if (pf.old_ad) bits.push(t('cv.old_ad', { date: _lmDate(pf.old_ad) }));
     const cvTone = { yes: 'good', almost: 'warn', redo: 'warn', no: 'bad' }[pf.casa_vera] || 'muted';
     rows.push(row(t('cv.lead_' + pf.casa_vera) + (pf.casa_vera_by_user ? ' · ' + t('card.photo_you') : ''), cvTone, esc(bits.join(' · '))));
   }
@@ -645,7 +646,7 @@ function _lmKnowHtml(l, kind) {
   const cautions = [];
   const d = daysOnline(l);
   if (d != null && d > (kind === 'sale' ? 180 : LONG_ONLINE_DAYS))
-    cautions.push(row(t('card.online_months', { n: fmt(Math.floor(d / 30)) }), 'warn', esc(t('card.online_ask'))));
+    cautions.push(row(_onlineForText(d), 'warn', esc(t('card.online_ask'))));
   const approx = { about: l.address ? 'lm.geo_street' : 'lm.geo_near', metro: 'lm.geo_metro', zone: 'lm.geo_zone' }[placeKind(l)];
   if (l.latitude == null && (l.source === 'subito' || l.source === 'casait')) cautions.push(row(t('know.no_pos'), 'warn', esc(t('lm.geo_none'))));
   else if (approx) cautions.push(row(t('know.approx'), 'warn', esc(t(approx).replace(/^[^:]*:\s*/, '').split(' — ')[0])));
