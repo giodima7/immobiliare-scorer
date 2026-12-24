@@ -852,6 +852,11 @@ def cmd_report(args) -> None:
 
 
 # ── Nightly ──────────────────────────────────────────────────────────────────
+# The exact model, not the CLI's "sonnet" alias, which still meant 5.5 on
+# 2026-12-24 (CLI 2.1.346). Both read the same 28 flats for sale that day: 7
+# "casa vera" verdicts differed and 5.6 was right on 6 of them (kitchen apart
+# or in the living room, size of the living room), for ~60 % more usage.
+MODEL = "claude-sonnet-5-6"
 NIGHTLY_MAX = 40        # listings per call (5 claude calls; ~2k tokens each)
 # The daemons read photos between slots: at most this long downloading them
 # (2026-12-13: 64 min for 10 Idealista listings delayed the slot by 41 min).
@@ -984,7 +989,7 @@ def nightly(log=print, limit: int = NIGHTLY_MAX) -> int:
             return 0
         QUEUE.write_text(json.dumps(queue, ensure_ascii=False, indent=1))
         cmd_sheets(types.SimpleNamespace(force=False, deadline=time.time() + SHEETS_MAX_SEC))
-        cmd_run(types.SimpleNamespace(model="sonnet", batch=8, limit=limit, effort="low"))
+        cmd_run(types.SimpleNamespace(model=MODEL, batch=8, limit=limit, effort="low"))
         stored = len(load_results()) - before
         log(f"[photos] read {stored} listing(s)")
         return max(stored, 0)
@@ -1004,7 +1009,7 @@ def main() -> None:
     s.add_argument("--min-score", type=int, default=MIN_SCORE); s.add_argument("--gems", action="store_true",
                    help="also every Hidden Gem below the score bar")
     s = sub.add_parser("sheets"); s.add_argument("--force", action="store_true")
-    s = sub.add_parser("run"); s.add_argument("--model", default="sonnet"); s.add_argument("--batch", type=int, default=8)
+    s = sub.add_parser("run"); s.add_argument("--model", default=MODEL); s.add_argument("--batch", type=int, default=8)
     s.add_argument("--effort", default="low")
     s.add_argument("--limit", type=int); s.add_argument("--workers", type=int, default=1)
     s = sub.add_parser("ingest"); s.add_argument("file"); s.add_argument("--model", default="session")
