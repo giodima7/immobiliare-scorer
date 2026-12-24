@@ -378,7 +378,7 @@ function _zoneMarkHtml(l) {
 // from the kitchen, generous, parquet, big windows (scoring.casa_vera, from
 // the photos' living-room checklist; the user's own verdict wins).
 function _casaVeraHtml(l) {
-  const v = l.photo_features?.casa_vera;
+  const v = homeVerdict(l);
   if (v !== 'yes' && v !== 'almost' && v !== 'redo') return '';
   return `<span class="casa-vera cv-${v}" title="${escapeHtml(t(v === 'redo' ? 'cv.tip_redo' : 'cv.tip'))}">${escapeHtml(t('cv.' + v))}</span>`;
 }
@@ -514,10 +514,14 @@ function _metroMeta(l) {
   return `<span>${icon('train')}${escapeHtml(name + t('card.walk_min', { n: walk }))}</span>`;
 }
 
+// The publication date; Idealista states none, so an old flat's copy there
+// takes its twin's (focus_areas.old_ad).
+function onlineSince(l) { return l.published_date || l.photo_features?.old_ad || null; }
+
 // Days since the site published it (days_on_market as of the last scan).
 function daysOnline(l) {
-  if (l.published_date) {
-    const d = Math.floor((Date.now() - new Date(l.published_date)) / 86400000);
+  if (onlineSince(l)) {
+    const d = Math.floor((Date.now() - new Date(onlineSince(l))) / 86400000);
     if (Number.isFinite(d) && d >= 0) return d;
   }
   return l.days_on_market ?? null;
@@ -530,15 +534,19 @@ const LONG_ONLINE_DAYS = 60;
 function _longOnlineText(l) {
   const d = daysOnline(l);
   if (d == null || d <= LONG_ONLINE_DAYS) return null;
-  return t('card.online_months', { n: fmt(Math.floor(d / 30)) });
+  return _onlineForText(d);
+}
+// "Online 5 months", from two years on "Online 6 years".
+function _onlineForText(d) {
+  return d >= 730 ? t('card.online_years', { n: fmt(Math.floor(d / 365.25)) }) : t('card.online_months', { n: fmt(Math.floor(d / 30)) });
 }
 
 // Freshness for the footer: words, the long-online caution in amber.
 function _freshFootHtml(l, longDays = LONG_ONLINE_DAYS) {
   const d = daysOnline(l);
   if (d != null && d > longDays) {
-    const since = l.published_date ? fmtDate(new Date(l.published_date)) : '';
-    return `<span class="foot-fresh tone-warn" title="${escapeHtml(t('card.online_tip', { date: since }))}">${escapeHtml(t('card.online_months', { n: fmt(Math.floor(d / 30)) }))}</span>`;
+    const since = onlineSince(l) ? fmtDate(new Date(onlineSince(l))) : '';
+    return `<span class="foot-fresh tone-warn" title="${escapeHtml(t('card.online_tip', { date: since }))}">${escapeHtml(_onlineForText(d))}</span>`;
   }
   const days = _daysSinceFirstSeen(l);
   if (days == null) return '';
@@ -551,7 +559,7 @@ function _freshFootHtml(l, longDays = LONG_ONLINE_DAYS) {
 function _freshMeta(l) {
   const long = _longOnlineText(l);
   if (long) {
-    const since = l.published_date ? fmtDate(new Date(l.published_date)) : '';
+    const since = onlineSince(l) ? fmtDate(new Date(onlineSince(l))) : '';
     return `<span class="meta-warn" title="${escapeHtml(t('card.online_tip', { date: since }))}">${icon('clock')}${escapeHtml(long)}</span>`;
   }
   const days = _daysSinceFirstSeen(l);

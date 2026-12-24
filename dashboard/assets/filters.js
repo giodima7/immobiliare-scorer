@@ -35,8 +35,16 @@ function isRinghiera(l) {
       || /\b(?:di|a) ringhiera|ringhiera milanese|ballatoio/i.test(l.photo_note_it || '');
 }
 
+// The casa vera verdict as the card and the filter use it: an ad online for
+// more than two years counts as a "no", however good its photos
+// (focus_areas.old_ad, 2026-12-24).
+function homeVerdict(l) {
+  const f = l.photo_features;
+  return f?.casa_vera ? (f.old_ad ? 'no' : f.casa_vera) : null;
+}
+
 const RENT_MUSTS = [
-  { key: 'casa_vera', icon: 'home',            value: l => { const v = l.photo_features?.casa_vera; return v === 'yes' ? true : v ? false : null; } },
+  { key: 'casa_vera', icon: 'home',            value: l => { const v = homeVerdict(l); return v === 'yes' ? true : v ? false : null; } },
   { key: 'parquet',   icon: 'list-details',    value: _mustParquet },
   { key: 'living',    icon: 'maximize',        value: _mustLiving },
   { key: 'bedroom',   icon: 'bed',             value: _mustBedroom },
@@ -55,7 +63,7 @@ const MUST_CHECKS = ['safe', 'no_ringhiera'];
 // For sale only (2026-12-24): the right spaces, but the flat has to be redone
 // (scoring.casa_vera "redo") — works are a price to add, not a reason to skip.
 const SALE_ONLY_MUSTS = [
-  { key: 'casa_redo', icon: 'tool',            value: l => { const v = l.photo_features?.casa_vera; return v === 'redo' ? true : v ? false : null; } },
+  { key: 'casa_redo', icon: 'tool',            value: l => { const v = homeVerdict(l); return v === 'redo' ? true : v ? false : null; } },
 ];
 // For sale: no "furnished", no price-suspect flag.
 const SALE_MUST_KEYS = ['casa_vera', 'casa_redo', 'parquet', 'living', 'bedroom', 'balcony', 'parking', 'lift', 'heating', 'baths', 'renovated', 'no_ringhiera'];
@@ -335,6 +343,7 @@ function zoneWalk(l) {
 // A: the flat is rarely there (focus_areas.tier).
 function zoneTier(l) {
   const w = zoneWalk(l);
+  if (w && w.min > (MY_CORE.max_min || Infinity)) return null;      // too far, whatever the site calls it
   if (w && w.min <= (MY_CORE.walk_min || 0)) return ['zone', 'metro'].includes(placeKind(l)) ? 'B' : 'A';
   return _inDrawnZones(l) ? 'B' : null;
 }
