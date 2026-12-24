@@ -95,7 +95,10 @@ def _dist_m(a: tuple, b: tuple) -> float:
 def street_of(l: dict) -> str | None:
     """"via giuseppe garibaldi" from an address that names a street."""
     from geo_index import split_address
-    street, _ = split_address(re.sub(r",?\s*La Maddalena.*$", "", str(l.get("address") or ""), flags=re.I))
+    # "Via Cairoli s.n.c" (no house number) and "Traversa di Via Padule" are
+    # still that street: 40 of the first sweep's flats had no place for it.
+    at = re.sub(r"\bs\.?\s?n\.?\s?c\b\.?|^\s*traversa\s+(?:di\s+)?(?=via\b)", "", str(l.get("address") or ""), flags=re.I)
+    street, _ = split_address(re.sub(r",?\s*La Maddalena.*$", "", at, flags=re.I))
     return street or None
 
 
@@ -196,6 +199,34 @@ def _is_timeshare(l: dict) -> bool:
     return bool(TIMESHARE_RX.search(f"{l.get('title') or ''} {l.get('description') or ''}"))
 
 
+def recheck_fakes(rows: list) -> None:
+    """The bait check again on the rows as they are: a flag set by an older
+    rule ("porto turistico" read as Porto) goes at the next rescore."""
+    from fetch_listings import detect_fake_listing
+    for l in rows:
+        if l.get("is_fake") and not (l.get("is_misrepresented_address") or l.get("is_outside_city")):
+            l["is_fake"] = detect_fake_listing(l.get("title"), l.get("description"), CITY)
+
+
+def undeclared_auctions(rows: list) -> int:
+    """An auctioned flat is posted by every agency that assists bidders (one
+    on Via Don Vico: 25 ads, 2026-12-24), and some leave the auction out. The
+    same street, exact price and size as one that says so → an auction."""
+    sold = {}
+    for l in rows:
+        if l.get("is_auction") and not l.get("is_auction_twin") and l.get("sqm") and street_of(l):
+            sold.setdefault((street_of(l), l.get("price")), []).append(l["sqm"])
+    n = 0
+    for l in rows:
+        if l.pop("is_auction_twin", None):
+            l["is_auction"] = False              # judged again: its twins may be gone
+        if not l.get("is_auction") and l.get("sqm") and any(
+                abs(m - l["sqm"]) <= 0.05 * l["sqm"] for m in sold.get((street_of(l), l.get("price")), [])):
+            l["is_auction"] = l["is_auction_twin"] = True
+            n += 1
+    return n
+
+
 def sea_reading(r: dict) -> dict:
     """A photo reading without what only makes sense in Milan: the sea in the
     photos hid a listing there ("not_in_city"), and "casa vera" is a home to
@@ -210,6 +241,8 @@ def _finish(rows: list) -> tuple[list, dict]:
     rec = {"pages_applied": apply_details(rows)}
     rec["placed"] = place(rows)
     locate(rows)
+    recheck_fakes(rows)
+    rec["auction_twins"] = undeclared_auctions(rows)
     for l in rows:
         if _is_timeshare(l):
             l["is_nuda_proprieta"] = True        # not the whole ownership: hidden with those

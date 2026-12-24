@@ -1176,6 +1176,15 @@ def _apply_exclusion_gates(listing: dict) -> bool:
     _excluded=False, slipping through every "hide bad listings" filter
     in the dashboard. Single helper = single point of truth.
     """
+    # The verdict of an earlier pass is made again here, or lifted: kept on the
+    # row, a flat hidden by mistake stayed hidden after the mistake was fixed
+    # (2026-12-24). The photos' reason, and those of archived ads, are not
+    # made here.
+    for k in ("_excluded", "excluded"):
+        if not listing.get("is_stale") and listing.get(k + "_reason") != PHOTO_ELSEWHERE_REASON:
+            listing.pop(k, None)
+            listing.pop(k + "_reason", None)
+
     exclude_reasons: list[str] = []
     if listing.get("is_fake"):
         exclude_reasons.append("Fake / foreign-property bait listing")

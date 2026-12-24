@@ -261,13 +261,11 @@ def other_town(title: str) -> Optional[str]:
 
 
 def _is_fake(title: str, body: str) -> bool:
-    """fetch_listings' foreign-property / sea-view bait check, on whole
-    words: its substring test reads "trasporto" as Porto (34 of 59 private
-    Subito listings flagged on 2026-10-18). Its all-caps-title rule is left
-    out — private landlords shout in titles without being scammers."""
-    from fetch_listings import _FAKE_FOREIGN_KEYWORDS, _SEA_VIEW_KEYWORDS
-    text = f"{title} {body[:1000]}".lower()
-    return any(re.search(rf"\b{re.escape(k)}\b", text) for k in (*_FAKE_FOREIGN_KEYWORDS, *_SEA_VIEW_KEYWORDS))
+    """fetch_listings' foreign-property / sea-view bait check, without its
+    all-caps-title rule — private landlords shout in titles without being
+    scammers."""
+    from fetch_listings import detect_fake_listing
+    return detect_fake_listing(title, body, caps=False)
 
 
 def _room_let(text: str) -> bool:
