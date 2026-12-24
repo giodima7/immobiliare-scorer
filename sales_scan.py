@@ -208,11 +208,12 @@ def _locked():
 
 
 def _merge(existing: list, fresh: list, row_source: str, swept: set, seen: dict) -> tuple:
-    """→ (rows, counts). Only rows of `row_source` are touched."""
+    """→ (rows, counts, new ids). Only rows of `row_source` are touched."""
     today = date.today().isoformat()
     by_id = {str(l.get("id")): l for l in existing}
     fresh_ids = {str(l["id"]) for l in fresh}
     out, counts = [], {"new": 0, "missed": 0, "hidden": 0, "dropped": 0, "price_drops": 0}
+    new_ids = []
     for f in fresh:
         lid = str(f["id"])
         old = by_id.get(lid) or {}
@@ -222,6 +223,7 @@ def _merge(existing: list, fresh: list, row_source: str, swept: set, seen: dict)
         row["is_stale"] = False
         if lid not in seen:
             counts["new"] += 1
+            new_ids.append(f["id"])
         row["first_seen_date"] = (seen.get(lid) or {}).get("first_seen_date") or old.get("first_seen_date") or today
         row["last_seen_date"] = today
         was, now = old.get("price"), f.get("price")
@@ -254,7 +256,7 @@ def _merge(existing: list, fresh: list, row_source: str, swept: set, seen: dict)
         if last and last < cut_stale:
             l["is_stale"] = True
         out.append(l)
-    return list({str(l.get("id")): l for l in out}.values()), counts
+    return list({str(l.get("id")): l for l in out}.values()), counts, new_ids
 
 
 # ── Enrichment and estimates ─────────────────────────────────────────────────
@@ -422,7 +424,7 @@ def run_sales(source: str, log=print) -> dict:
         except (OSError, ValueError):
             seen = {str(l["id"]): {"first_seen_date": l.get("first_seen_date"),
                                    "last_seen_date": l.get("last_seen_date")} for l in existing if l.get("id")}
-        rows, counts = _merge(existing, fresh, ROW_SOURCE[source], set(complete.values()), seen)
+        rows, counts, new_ids = _merge(existing, fresh, ROW_SOURCE[source], set(complete.values()), seen)
         rec.update(counts)
         rec["geocoded"] = enrich_rows(rows)
         rec["moved"] = _relocate(rows)
@@ -442,6 +444,9 @@ def run_sales(source: str, log=print) -> dict:
         clean = [{k: v for k, v in l.items() if k != "omi"} for l in scored]
         write_snapshot(SALES_PATH, clean)
         SEEN_PATH.write_text(json.dumps(seen))
+    # The morning email picks the ones that fit the user (email_digest.sales_for_you).
+    from fetch_rentals import _queue_digest
+    _queue_digest(new_ids)
     rec["visible"] = sum(1 for l in clean if not l.get("is_stale"))
     rec["seconds"] = round(time.time() - t0)
     with open(LOG_PATH, "a") as fh:

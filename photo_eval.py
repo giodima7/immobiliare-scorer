@@ -758,8 +758,9 @@ def _may_lack_living(r: dict, l: dict | None) -> bool:
 # and windows — plus entrance and wardrobes; scoring.casa_vera() turns them
 # into the user's "casa vera" yes / almost / no. Tried on the 6 flats the user
 # judged plus their model flat: every verdict matched (a holistic 1–5 "home"
-# grade had given 4 to nearly all). Read again: rentals that fit the user's
-# criteria (focus_areas.fits_criteria — zone A, then B), ~700.
+# grade had given 4 to nearly all). Read again: flats that fit the user's
+# criteria (focus_areas.fits_criteria — zone A, then B): ~700 rentals, and
+# since 2026-12-24 the sales too (~60 flats up to EUR 450,000).
 
 
 def _wants_home_check(l: dict | None) -> bool:
@@ -771,7 +772,7 @@ def _wants_home_check(l: dict | None) -> bool:
         from focus_areas import fits_criteria
     except Exception:
         return False
-    return bool(l.get("rent_mo")) and fits_criteria(l)
+    return fits_criteria(l)
 
 
 def outdated(r: dict | None, l: dict | None = None) -> bool:
@@ -868,8 +869,8 @@ BUDGET_OVERRIDE = CACHE / "budget_override.json"
 RESERVE_NEW = 100
 # ...and the last RESERVE_CRITERIA of it for flats fitting the user's
 # criteria (focus_areas.json): everything else stops that many short.
-# 16-20/12: 33 such flats came in (~7 a day), 5 of them midday after the
-# budget was gone and waited 11-20 h for the next day's.
+# 16-20/12: 33 such flats came in (~7 a day), 5 of them waited 13-20 h,
+# mostly for the next day's budget.
 RESERVE_CRITERIA = 30
 
 

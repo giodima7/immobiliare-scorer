@@ -101,23 +101,38 @@ def fits_you(listings: list) -> list:
     107 such flats through between 21/11 and 1/12.
     One per flat across sites; zone A first, then B (focus_areas.tier);
     parquet first within each, then highest Lume score."""
+    return _pick(l for l in listings if l.get("rent_mo"))
+
+
+def sales_for_you(listings: list) -> list:
+    """The same for flats for sale (2026-12-24), up to criteria max_price:
+    no auctions, bare ownership or offices (excluded by the scoring), nor a
+    price the comps call impossible. One sold with a tenant stays, marked."""
+    return _pick(l for l in listings if l.get("price") and _is_sale(l))
+
+
+def _is_sale(l: dict) -> bool:
+    return l.get("source") in ("sale", "idealista_sale")
+
+
+def _pick(listings) -> list:
     import focus_areas as fa
     c = fa.criteria()
     out = []
     for l in listings:
         if not fa.fits_criteria(l, c):
             continue
-        # Not a home to rent for years: a price the comps call impossible,
+        # Not a home to live in for years: a price the comps call impossible,
         # fake or room lets, auctions, short lets / corporate rentals.
-        if any(l.get(k) for k in ("price_suspect", "is_fake", "is_room_let", "is_auction")):
+        if any(l.get(k) for k in ("price_suspect", "is_fake", "is_room_let", "is_auction", "is_nuda_proprieta")):
+            continue
+        if _is_sale(l) and l.get("extreme_underpricing"):
             continue
         if "short-let" in str(l.get("score_cap_reason") or ""):
             continue
         if (l.get("rooms") or 0) < 2 or l.get("text_says_studio"):
             continue
         if "ringhiera" in _text(l):
-            continue
-        if not l.get("rent_mo"):
             continue
         out.append(l)
     # One flat listed on several sites (dup_group) shows once: the copy with
@@ -143,10 +158,12 @@ def fits_you(listings: list) -> list:
     # Zone A first (2026-12-13: within a few minutes on foot of Corso Genova,
     # Crocetta, Porta Romana), then B; parquet, score, value within each.
     # Within a zone: real homes first (scoring.casa_vera, 2026-12-13), then
-    # "almost", then parquet, score, value.
-    cv = lambda l: {"yes": 0, "almost": 1}.get((l.get("photo_features") or {}).get("casa_vera"), 2)
+    # "almost" and, for sale, the right spaces to redo; then parquet, score,
+    # value.
+    cv = lambda l: {"yes": 0, "almost": 1, "redo": 1}.get((l.get("photo_features") or {}).get("casa_vera"), 2)
+    value = lambda l: l.get("comps_sale_delta_pct") if _is_sale(l) else l.get("comps_delta_pct")
     flats.sort(key=lambda l: (l["_tier"] != "A", cv(l), "parquet" not in _text(l), -(l.get("score_total") or 0),
-                              l.get("comps_delta_pct") if l.get("comps_delta_pct") is not None else 9e9))
+                              value(l) if value(l) is not None else 9e9))
     return flats
 
 
@@ -170,7 +187,8 @@ def _all_in(l: dict):
 
 _INK, _SEC, _MUTED, _DOT = "#1A1A1A", "#6B6560", "#6F6962", "#A09990"
 _GOOD, _WARN, _BAD, _GEM, _BRAND = "#1F6B4C", "#8A5410", "#B42318", "#5B3FB0", "#2A7A5A"
-_SITES = {"immobiliare": "Immobiliare.it", "idealista": "Idealista", "casait": "Casa.it", "subito": "Subito.it"}
+_SITES = {"immobiliare": "Immobiliare.it", "idealista": "Idealista", "casait": "Casa.it", "subito": "Subito.it",
+          "sale": "Immobiliare.it", "idealista_sale": "Idealista"}
 _SEP = f'<span style="color:{_DOT};font-weight:400;">&nbsp;· </span>'
 
 
@@ -219,7 +237,14 @@ def _tone(text: str, color: str) -> str:
 
 
 def _money(l: dict) -> tuple:
-    """(total, unit, cost part html, cost part text) — the dashboard's monthlyCost."""
+    """(total, unit, cost part html, cost part text) — the dashboard's
+    monthlyCost; for a sale the price, its EUR/m2 and the condo fees."""
+    if _is_sale(l):
+        bits = [f"€{_fmt(l['price'] / l['sqm'])}/m²"] if l.get("sqm") else []
+        if l.get("spese_condominiali"):
+            bits.append(f"condo €{_fmt(l['spese_condominiali'])}/mo")
+        sep = "&nbsp;· "
+        return l["price"], "", sep.join(f'<span style="white-space:nowrap;">{_e(b)}</span>' for b in bits), " · ".join(bits)
     rent  = l.get("rent_mo") or 0
     incl  = l.get("condo_included") is True
     condo = 0 if incl else (l.get("spese_condominiali") or 0)
@@ -239,7 +264,7 @@ def _vs_nearby(l: dict) -> tuple:
     """(html, text) or (None, None) — the comps verdict; OMI is never shown."""
     if l.get("price_suspect"):
         return _tone("Check the price", _WARN), "check the price"
-    dp = l.get("comps_delta_pct")
+    dp = l.get("comps_sale_delta_pct") if _is_sale(l) else l.get("comps_delta_pct")
     if dp is None:
         return None, None
     n = round(abs(dp))
@@ -323,6 +348,20 @@ def _reasons(l: dict) -> tuple:
     return pos, neg
 
 
+def _sale_warnings(l: dict) -> list:
+    """What to know before calling about a flat for sale (scoring.sale_traps
+    and its stated condition)."""
+    if not _is_sale(l):
+        return []
+    from comps_engine import condition_group
+    flags = l.get("text_flags") or []
+    return [w for on, w in (
+        ("tenanted" in flags, "Sold with a tenant in it"),
+        ("use_change" in flags, "Registered as an office: needs a change of use"),
+        (condition_group(l) == "needs_work", "To renovate"),
+    ) if on]
+
+
 def _img(l: dict) -> str:
     u = l.get("thumbnail") or ""
     if "im-cdn.it/image/" in u:
@@ -361,8 +400,11 @@ def _listing_tile(l: dict) -> str:
                  f'font-size:14px;line-height:20px;color:{_SEC};"></a></td></tr>')
 
     kick = []
-    if (l.get("photo_features") or {}).get("casa_vera") == "yes":   # the user's "casa vera"
+    cv = (l.get("photo_features") or {}).get("casa_vera")           # the user's "casa vera"
+    if cv == "yes":
         kick.append(("Real home", _GOOD))
+    elif cv == "redo":                 # for sale only: right spaces, to be redone
+        kick.append(("Right spaces, needs work", _WARN))
     if "parquet" in _text(l):          # one of the user's must-haves; the sort puts these first
         kick.append(("Parquet", _GOOD))
     if l.get("hidden_gem"):
@@ -373,7 +415,7 @@ def _listing_tile(l: dict) -> str:
     if was > now > 0 and round((was - now) / was * 100) >= 1:
         kick.append((f"Price cut −{round((was - now) / was * 100)}%", _GOOD))
     if len(kick) < 2 and (l.get("agency_type") == "user" or l.get("source") == "subito"):
-        kick.append(("Private landlord", _GOOD))
+        kick.append(("Private seller" if _is_sale(l) else "Private landlord", _GOOD))
     kicker = ""
     if kick:
         kicker = (f'<div style="font-size:12px;line-height:16px;font-weight:700;letter-spacing:0.6px;'
@@ -408,6 +450,9 @@ def _listing_tile(l: dict) -> str:
         c = _WARN if neg[1] == "warn" else _BAD
         reasons += (f'<div style="font-size:14px;line-height:20px;color:{c};padding-top:{2 if pos else 8}px;">'
                     f'<span style="font-weight:700;">✕</span>&nbsp; {_e(neg[0])}</div>')
+    for k, w in enumerate(_sale_warnings(l)):
+        reasons += (f'<div style="font-size:14px;line-height:20px;color:{_WARN};padding-top:{2 if reasons or k else 8}px;">'
+                    f'<span style="font-weight:700;">!</span>&nbsp; {_e(w)}</div>')
     note = ""
     if l.get("photo_note_en"):
         note = (f'<div style="font-size:14px;line-height:20px;color:{_SEC};padding-top:6px;">'
@@ -477,20 +522,21 @@ def _counts(listings: list) -> "tuple[int, int] | None":
     return a, len(listings) - a
 
 
-def _title(n: int, ab: "tuple[int, int] | None") -> str:
+def _title(n: int, ab: "tuple[int, int] | None", sale: bool = False) -> str:
+    flat = lambda k: f"new flat{'s' if k != 1 else ''}" + (" for sale" if sale else "")
     if ab is None:
-        return f"{n} new flat{'s' if n != 1 else ''} that fit{'s' if n == 1 else ''} you"
+        return f"{n} {flat(n)} that fit{'s' if n == 1 else ''} you"
     a, b = ab
     if a:
-        return f"{a} new flat{'s' if a != 1 else ''} in zone A" + (f" (+{b} in B)" if b else "")
-    return f"{b} new flat{'s' if b != 1 else ''} in zone B"
+        return f"{a} {flat(a)} in zone A" + (f" (+{b} in B)" if b else "")
+    return f"{b} {flat(b)} in zone B"
 
 
 # Flats the email's button names in its link (a few KB of URL at most).
 LINK_MAX_FLATS = 60
 
 
-def _lume_link(flats: list) -> str:
+def _lume_link(flats: list, sale: bool = False) -> str:
     """The dashboard showing exactly the email's flats (2026-12-15, the user:
     the button opened the dashboard unfiltered). A ?c= link in the format
     of a shared collection (collections.js decodeFromUrl), marked as the
@@ -498,13 +544,13 @@ def _lume_link(flats: list) -> str:
     every copy of each flat and its duplicate group (scoring's dup_group, an
     id too): the dashboard shows the copy it prefers, maybe one first seen
     before today and so not among these. "f" is how many flats, for the
-    "no longer online" count."""
+    "no longer online" count; "k":"s" opens For sale."""
     import base64
     flats = flats[:LINK_MAX_FLATS]
     ids = list(dict.fromkeys(i for l in flats
                              for i in [*(l.get("_copies") or [str(l["id"])]), l.get("dup_group")] if i))
     d = datetime.now()
-    payload = json.dumps({"n": f"{d.day}/{d.month}", "i": ids, "f": len(flats), "e": 1},
+    payload = json.dumps({"n": f"{d.day}/{d.month}", "i": ids, "f": len(flats), "e": 1, **({"k": "s"} if sale else {})},
                          separators=(",", ":"))
     enc = base64.urlsafe_b64encode(payload.encode()).decode().rstrip("=")
     return f"{DASHBOARD_URL.rstrip('/')}/?c={enc}"
@@ -518,7 +564,7 @@ def _date_label() -> str:
 def _preheader(listings: list, total: int) -> str:
     l = listings[0]
     t, unit, _, _ = _money(l)
-    bits = [l.get("neighbourhood"), f"€{_fmt(t)} {unit.removeprefix('/mo ')}",
+    bits = [l.get("neighbourhood"), f"€{_fmt(t)} {unit.removeprefix('/mo ')}".strip(),
             f"{l['rooms']} rooms" if l.get("rooms") else None,
             f"{_fmt(l['sqm'])} m²" if l.get("sqm") else None,
             (_floor_display(l) or "").lower() or None]
@@ -528,21 +574,8 @@ def _preheader(listings: list, total: int) -> str:
     return _e(s) + "&#847;&zwnj;&nbsp;" * 12
 
 
-def _build_html(listings: list, total: int | None = None, ab: "tuple[int, int] | None" = None,
-                link: str | None = None) -> str:
-    total = total or len(listings)
-    rest  = total - len(listings)
-    title = _title(total, ab)
-    order = "Parquet first, then highest Lume score."
+def _tiles(listings: list, ab: "tuple[int, int] | None") -> str:
     hearts, walk_min = _hearts_line()
-    if ab and hearts and ab[0]:
-        sub = f"Within {walk_min} min on foot of {_e(hearts)}. {order}"
-    elif ab and hearts:
-        sub = (f"None in zone A today. These are in your other zones, more than {walk_min} min "
-               f"on foot from {_e(hearts)}. {order}")
-    else:
-        sub = "The best 6: parquet first, then highest Lume score." if rest > 0 else order
-    more  = f"and {rest} more in Lume&nbsp;→" if rest > 0 else "Open Lume&nbsp;→"
     tiles = []
     for k, l in enumerate(listings):
         # Zone B starts: its own heading, after the zone A flats.
@@ -553,7 +586,54 @@ def _build_html(listings: list, total: int | None = None, ab: "tuple[int, int] |
                          f'{ab[1]} in your other zones, more than {walk_min} min on foot from {_e(hearts)}.</div>'
                          f'</td></tr>')
         tiles.append(_listing_tile(l))
-    tiles = "\n".join(tiles)
+    return "\n".join(tiles)
+
+
+def _button(label: str, link: str | None) -> str:
+    return f'''<tr><td style="padding:4px 0 0;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{_BRAND}" style="background-color:{_BRAND};border-radius:12px;border-collapse:separate;"><tr>
+    <td align="center"><a href="{_e(link or DASHBOARD_URL)}" target="_blank" style="display:block;padding:15px 16px;font-size:16px;line-height:20px;font-weight:700;color:#FFFFFF;text-decoration:none;text-align:center;">{label}</a></td>
+  </tr></table>
+</td></tr>'''
+
+
+def _sale_section(sales: dict) -> str:
+    """"For sale", under the rentals (2026-12-24): {"flats", "n", "ab",
+    "link"}. In a mail with no rentals it is the whole mail, under its title."""
+    flats, n, ab = sales["flats"], sales["n"], sales["ab"]
+    rest = n - len(flats)
+    zones = [(k, z) for k, z in zip(ab or (), "AB") if k]
+    where = (": " + " and ".join(f"{k} in zone {z}" for k, z in zones) if len(zones) > 1
+             else f", {'all ' if n > 1 else ''}in zone {zones[0][1]}" if zones else " in your zones")
+    return (f'<tr><td style="padding:34px 4px 14px;">'
+            f'<div style="font-size:22px;line-height:28px;font-weight:700;color:{_INK};letter-spacing:-0.3px;">For sale</div>'
+            f'<div style="font-size:15px;line-height:22px;color:{_SEC};padding-top:2px;">{n} new{where}.</div>'
+            f'<div style="font-size:13px;line-height:19px;color:{_MUTED};padding-top:2px;">{_criteria_line(sale=True)}</div>'
+            f'</td></tr>\n' + _tiles(flats, ab) + "\n"
+            + _button(f"and {rest} more for sale&nbsp;→" if rest > 0 else "Open them in Lume&nbsp;→", sales["link"]))
+
+
+def _build_html(listings: list, total: int | None = None, ab: "tuple[int, int] | None" = None,
+                link: str | None = None, sales: dict | None = None) -> str:
+    only_sales = not listings and bool(sales)
+    if only_sales:
+        listings, total, ab, link = sales["flats"], sales["n"], sales["ab"], sales["link"]
+    total = total or len(listings)
+    rest  = total - len(listings)
+    title = _title(total, ab, only_sales)
+    order = "Parquet first, then highest Lume score."
+    hearts, walk_min = _hearts_line()
+    if ab and hearts and ab[0]:
+        sub = f"Within {walk_min} min on foot of {_e(hearts)}. {order}"
+    elif ab and hearts:
+        sub = (f"None in zone A today. These are in your other zones, more than {walk_min} min "
+               f"on foot from {_e(hearts)}. {order}")
+    else:
+        sub = "The best 6: parquet first, then highest Lume score." if rest > 0 else order
+    more  = f"and {rest} more in Lume&nbsp;→" if rest > 0 else "Open Lume&nbsp;→"
+    body  = _tiles(listings, ab) + "\n" + _button(more, link)
+    if sales and not only_sales:
+        body += "\n" + _sale_section(sales)
     return f'''<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -578,13 +658,8 @@ def _build_html(listings: list, total: int | None = None, ab: "tuple[int, int] |
 </td></tr>
 <tr><td style="padding:0 4px 6px;"><h1 style="margin:0;font-size:26px;line-height:32px;font-weight:700;color:{_INK};letter-spacing:-0.4px;">{_e(title)}</h1></td></tr>
 <tr><td style="padding:0 4px 4px;font-size:15px;line-height:22px;color:{_SEC};">{sub}</td></tr>
-<tr><td style="padding:0 4px 18px;font-size:13px;line-height:19px;color:{_MUTED};">{_criteria_line()}</td></tr>
-{tiles}
-<tr><td style="padding:4px 0 0;">
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{_BRAND}" style="background-color:{_BRAND};border-radius:12px;border-collapse:separate;"><tr>
-    <td align="center"><a href="{_e(link or DASHBOARD_URL)}" target="_blank" style="display:block;padding:15px 16px;font-size:16px;line-height:20px;font-weight:700;color:#FFFFFF;text-decoration:none;text-align:center;">{more}</a></td>
-  </tr></table>
-</td></tr>
+<tr><td style="padding:0 4px 18px;font-size:13px;line-height:19px;color:{_MUTED};">{_criteria_line(only_sales)}</td></tr>
+{body}
 <tr><td align="center" style="padding:24px 8px 0;font-size:13px;line-height:20px;color:{_MUTED};">
   New flats from Immobiliare.it, Idealista, Casa.it and Subito.it, every morning.<br>
   Lume&nbsp;· <a href="{_e(DASHBOARD_URL)}" target="_blank" style="color:{_GOOD};text-decoration:underline;">{_e(DASHBOARD_URL.split("://")[-1])}</a>
@@ -596,7 +671,7 @@ def _build_html(listings: list, total: int | None = None, ab: "tuple[int, int] |
 </html>'''
 
 
-def _criteria_line() -> str:
+def _criteria_line(sale: bool = False) -> str:
     """The saved-search recap: the criteria the flats were picked by."""
     try:
         import focus_areas as fa
@@ -608,16 +683,24 @@ def _criteria_line() -> str:
         bits.append(f"{c['min_sqm']} m²+")
     if c.get("min_floor"):
         bits.append(f"{'1st' if c['min_floor'] == 1 else str(c['min_floor']) + 'th'} floor+")
-    if c.get("max_rent"):
+    if sale and c.get("max_price"):
+        bits.append(f"up to €{_fmt(c['max_price'])}")
+    elif not sale and c.get("max_rent"):
         bits.append(f"up to €{_fmt(c['max_rent'])} all-in")
     bits.append("no studios")
     return "&nbsp;· ".join(_nb(b) for b in bits)
 
 
 def _build_text(listings: list, total: int | None = None, ab: "tuple[int, int] | None" = None,
-                link: str | None = None) -> str:
-    total = total or len(listings)
-    lines = [f"{_title(total, ab)} · {_date_label()}", ""]
+                link: str | None = None, sales: dict | None = None) -> str:
+    parts = [_text_part(listings, total or len(listings), ab, link)] if listings else []
+    if sales:
+        parts.append(_text_part(sales["flats"], sales["n"], sales["ab"], sales["link"], sale=True))
+    return "\n\n".join(parts)
+
+
+def _text_part(listings: list, total: int, ab, link: str | None, sale: bool = False) -> str:
+    lines = [f"{_title(total, ab, sale)} · {_date_label()}", ""]
     hearts, walk_min = _hearts_line()
     for k, l in enumerate(listings, 1):
         if ab and ab[0] and l.get("_tier") != "A" and (k == 1 or listings[k - 2].get("_tier") == "A"):
@@ -637,6 +720,7 @@ def _build_text(listings: list, total: int | None = None, ab: "tuple[int, int] |
                   f"   {' · '.join(x for x in (l.get('neighbourhood'), street) if x)}"]
         if l.get("_walk") and l.get("_tier"):
             lines.append(f"   Zone {l['_tier']}" + (f" · {_walk_text(l)}" if _walk_text(l) else ""))
+        lines += [f"   ! {w}" for w in _sale_warnings(l)]
         lines += [f"   {l.get('url', '')}", ""]
     rest = total - len(listings)
     lines.append(f"and {rest} more in Lume: {link or DASHBOARD_URL}" if rest > 0 else f"Open Lume: {link or DASHBOARD_URL}")
@@ -645,14 +729,15 @@ def _build_text(listings: list, total: int | None = None, ab: "tuple[int, int] |
 
 # ── Send ───────────────────────────────────────────────────────────────────────
 
-def send_digest(listings: list, config: dict | None = None):
+def send_digest(listings: list, config: dict | None = None, sales: list | None = None):
     """
-    Send the daily digest for `listings`.
+    Send the daily digest for `listings` (rentals) and `sales`, which come
+    under them; either may be empty.
     - Loads config from email_config.json if not supplied.
     - Applies digest-specific filters (may differ from scanner filters).
     - If SMTP is not configured, prints to stdout.
     """
-    if not listings:
+    if not listings and not sales:
         return
 
     if config is None:
@@ -662,7 +747,8 @@ def send_digest(listings: list, config: dict | None = None):
     # when there are none.
     import focus_areas as _fa
     matches = fits_you(listings) if _fa.criteria() else apply_digest_filters(listings, config.get("filters", {}))
-    if not matches:
+    to_buy = sales_for_you(sales or []) if _fa.criteria() else []
+    if not matches and not to_buy:
         print("  (digest: no new flat fits the criteria — nothing sent)")
         return
 
@@ -670,7 +756,12 @@ def send_digest(listings: list, config: dict | None = None):
     ab       = _counts(matches)          # (zone A, zone B); fits_you puts A first
     filtered = matches[:MAX_TILES]
     link     = _lume_link(matches)
-    subject  = f"{_title(n, ab)} · {_date_label()}"
+    sale_part = {"flats": to_buy[:MAX_TILES], "n": len(to_buy), "ab": _counts(to_buy),
+                 "link": _lume_link(to_buy, sale=True)} if to_buy else None
+    subject  = _title(n, ab) if matches else _title(len(to_buy), _counts(to_buy), sale=True)
+    if matches and to_buy:
+        subject += f", {len(to_buy)} for sale"
+    subject += f" · {_date_label()}"
 
     smtp_user = (config.get("smtp_user") or "").strip()
     to_addrs  = [a for a in (config.get("to_addrs") or []) if a]
@@ -681,7 +772,7 @@ def send_digest(listings: list, config: dict | None = None):
         print("\n" + "═" * 62)
         print(f"  DIGEST  {subject}")
         print("═" * 62)
-        print(_build_text(filtered, n, ab, link))
+        print(_build_text(filtered, n, ab, link, sale_part))
         print("═" * 62 + "\n")
         return
 
@@ -689,8 +780,8 @@ def send_digest(listings: list, config: dict | None = None):
     msg["Subject"] = subject
     msg["From"]    = smtp_user
     msg["To"]      = ", ".join(to_addrs)
-    msg.attach(MIMEText(_build_text(filtered, n, ab, link), "plain",  "utf-8"))
-    msg.attach(MIMEText(_build_html(filtered, n, ab, link), "html",   "utf-8"))
+    msg.attach(MIMEText(_build_text(filtered, n, ab, link, sale_part), "plain",  "utf-8"))
+    msg.attach(MIMEText(_build_html(filtered, n, ab, link, sale_part), "html",   "utf-8"))
 
     try:
         with smtplib.SMTP(
@@ -701,7 +792,7 @@ def send_digest(listings: list, config: dict | None = None):
             smtp.starttls()
             smtp.login(smtp_user, config.get("smtp_pass", ""))
             smtp.sendmail(smtp_user, to_addrs, msg.as_string())
-        print(f"  ✓ Digest sent → {', '.join(to_addrs)}  ({n} listings)")
+        print(f"  ✓ Digest sent → {', '.join(to_addrs)}  ({n} to rent, {len(to_buy)} for sale)")
     except Exception as exc:
         print(f"  ✗ Email failed: {exc}", file=sys.stderr)
 

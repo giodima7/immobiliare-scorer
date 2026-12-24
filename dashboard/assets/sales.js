@@ -250,6 +250,9 @@ function _clearSaleFilter(key) {
 
 function _saleMatches(l, f) {
   const sc = window.sharedCollection;                 // a sale collection's link
+  // The morning email's flats: all of them, whatever the filter bar says, by
+  // id or duplicate group (as rentals.js applyRentFilters).
+  if (sc?.kind === 'sale' && sc.email) return sc._ids.has(String(l.id)) || (!!l.dup_group && sc._ids.has(String(l.dup_group)));
   if (sc?.kind === 'sale' && !sc._ids.has(String(l.id))) return false;
   if (_saleIdQuery) return idMatches(l, _saleIdQuery);   // one flat: the other filters don't apply
   if (f.myZones && !inZoneScope(l, f.myZones)) return false;
@@ -274,10 +277,11 @@ function _saleMatches(l, f) {
     if (!l.first_seen_date || l.first_seen_date < d.toISOString().slice(0, 10)) return false;
   }
   if (f.minScore && (l.score_total ?? 0) < f.minScore) return false;
-  for (const k of f.must) {
-    const v = RENT_MUST_BY_KEY[k]?.value(l);
-    if (!(v === true || (v == null && f.includeUnknown))) return false;
-  }
+  const has = k => { const v = RENT_MUST_BY_KEY[k]?.value(l); return v === true || (v == null && f.includeUnknown); };
+  // A flat is a real home or one to redo, never both: picking both means either.
+  const homes = f.must.filter(k => k.startsWith('casa_'));
+  if (homes.length && !homes.some(has)) return false;
+  if (!f.must.every(k => k.startsWith('casa_') || has(k))) return false;
   if (f.source && (l.source || 'sale') !== f.source) return false;
   // As Rentals: an unknown floor or metro distance doesn't pass; an unknown
   // energy class does (partial data).

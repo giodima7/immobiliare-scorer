@@ -376,13 +376,22 @@ function _zoneMarkHtml(l) {
 // the photos' living-room checklist; the user's own verdict wins).
 function _casaVeraHtml(l) {
   const v = l.photo_features?.casa_vera;
-  if (v !== 'yes' && v !== 'almost') return '';
-  return `<span class="casa-vera cv-${v}" title="${escapeHtml(t('cv.tip'))}">${escapeHtml(t('cv.' + v))}</span>`;
+  if (v !== 'yes' && v !== 'almost' && v !== 'redo') return '';
+  return `<span class="casa-vera cv-${v}" title="${escapeHtml(t(v === 'redo' ? 'cv.tip_redo' : 'cv.tip'))}">${escapeHtml(t('cv.' + v))}</span>`;
 }
 
-// The line under zone · street: the zone mark, casa vera, a private landlord.
+// A flat for sale with a tenant in it, or registered as an office that can be
+// converted: from the ad's own words (text_flags, scoring.sale_traps).
+const SALE_WARNINGS = ['tenanted', 'use_change'];
+function _saleWarnHtml(l) {
+  return SALE_WARNINGS.filter(k => (l.text_flags || []).includes(k))
+    .map(k => `<span class="sale-warn" title="${escapeHtml(t('swarn.' + k + '_tip'))}">${escapeHtml(t('swarn.' + k))}</span>`);
+}
+
+// The line under zone · street: the zone mark, casa vera, a private landlord,
+// what to know about a sale.
 function _placeSubHtml(l, priv = '') {
-  const parts = [_zoneMarkHtml(l), _casaVeraHtml(l), priv ? `<span class="place-private">${escapeHtml(priv)}</span>` : ''].filter(Boolean);
+  const parts = [_zoneMarkHtml(l), _casaVeraHtml(l), priv ? `<span class="place-private">${escapeHtml(priv)}</span>` : '', ..._saleWarnHtml(l)].filter(Boolean);
   return parts.length ? `<div class="place-sub">${parts.join('<i aria-hidden="true">·</i>')}</div>` : '';
 }
 
