@@ -44,6 +44,7 @@ DETAIL_DB_PATH = data_dir.path("detail_cache_milano.sqlite")      # data.noindex
 DETAIL_JSON_PATH = data_dir.path("detail_cache_milano.json")
 RENTALS_PATH = data_dir.listings_path("milano", "rental")   # data.noindex/: no Spotlight
 SALES_PATH = data_dir.listings_path("milano", "sale")       # sales_scan.py
+SEA_SALES_PATH = data_dir.listings_path("la_maddalena", "sale")     # sea_sales.py
 SALE_SOURCE = {"immobiliare": "sale", "idealista": "idealista_sale"}
 
 # Fields a listing page can supply. apply_details() only fills gaps, with
@@ -739,11 +740,7 @@ def build_queue(source: str, cache: dict | None = None,
         else:
             rest.append((z if z is not None else 9, item))
     sales = []
-    try:
-        sale_rows = json.loads(SALES_PATH.read_text())
-    except (OSError, ValueError):
-        sale_rows = []
-    for l in sale_rows:
+    for l in _sale_rows(SALES_PATH) + _sale_rows(SEA_SALES_PATH):
         if l.get("source") != SALE_SOURCE.get(source) or l.get("is_stale") or l.get("excluded") or not l.get("url"):
             continue
         entry = cache.get(str(l.get("id"))) or {}
@@ -856,11 +853,15 @@ def _drip_status_path(source: str) -> Path:
     return BASE_DIR / f".drip_status_{source}.json"
 
 
-def _any_sale(items: list) -> bool:
+def _sale_rows(path: Path) -> list:
     try:
-        ids = {str(l.get("id")) for l in json.loads(SALES_PATH.read_text())}
+        return json.loads(path.read_text())
     except (OSError, ValueError):
-        return False
+        return []
+
+
+def _any_sale(items: list, path: Path = SALES_PATH) -> bool:
+    ids = {str(l.get("id")) for l in _sale_rows(path)}
     return any(str(lid) in ids for lid, _ in items)
 
 
@@ -935,6 +936,12 @@ def drip_until(source: str, deadline: float, log=print, after_batch=None) -> Non
                         rescore_sales(log)
                     except Exception as exc:
                         log(f"[details] sales rescore failed: {exc}")
+                if stats["ok"] and _any_sale(take, SEA_SALES_PATH):
+                    try:
+                        import sea_sales
+                        sea_sales.rescore(log)
+                    except Exception as exc:
+                        log(f"[details] La Maddalena rescore failed: {exc}")
                 st["last"] = {"at": now.isoformat(timespec="seconds"), "pages": len(take),
                               **{k: stats[k] for k in ("ok", "gone", "error", "blocked")}}
                 _write_drip_status(source, st, len(queue))

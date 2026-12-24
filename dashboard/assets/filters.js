@@ -64,9 +64,13 @@ const MUST_CHECKS = ['safe', 'no_ringhiera'];
 // (scoring.casa_vera "redo") — works are a price to add, not a reason to skip.
 const SALE_ONLY_MUSTS = [
   { key: 'casa_redo', icon: 'tool',            value: l => { const v = homeVerdict(l); return v === 'redo' ? true : v ? false : null; } },
+  { key: 'ac',        icon: 'air-conditioning', value: l => l.air_conditioning ?? null },
 ];
 // For sale: no "furnished", no price-suspect flag.
 const SALE_MUST_KEYS = ['casa_vera', 'casa_redo', 'parquet', 'living', 'bedroom', 'balcony', 'parking', 'lift', 'heating', 'baths', 'renovated', 'no_ringhiera'];
+// La Maddalena: a first set — the user's own rules for a place by the sea come
+// once they have looked at some flats (2026-12-24).
+const SEA_MUST_KEYS = ['balcony', 'ac', 'bedroom', 'baths', 'renovated', 'parking'];
 const RENT_MUST_BY_KEY = Object.fromEntries([...RENT_MUSTS, ...SALE_ONLY_MUSTS].map(m => [m.key, m]));
 
 let rentMust = new Set();          // active must-have keys, except 'lift' (#rElevator)
@@ -417,6 +421,7 @@ function applySearch(id) {
   const s = savedSearches().find(x => x.id === id);
   if (!s) return;
   if (s.kind === 'sale') {
+    setSalePlace('milano');
     const cur = saleFilters();
     Storage.set('saleFilters', { ...SALE_DEFAULTS, ...s.f, down: cur.down, rate: cur.rate, years: cur.years });
     if (typeof _saleAreaMsd !== 'undefined' && _saleAreaMsd) _saleAreaMsd.setSelected(s.f.areas || []);

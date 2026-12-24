@@ -2545,6 +2545,8 @@ def read_photos_after_slot(log, limit: int = PHOTOS_PER_SLOT) -> None:
         from photo_eval import nightly as _read
         if _read(log=lambda m: print("  " + m, flush=True), limit=limit):
             rescore_output()
+            import sea_sales
+            sea_sales.apply_readings(log)
     except Exception as exc:
         log(f"[photos] skipped: {exc}")
 
@@ -2809,6 +2811,12 @@ def _between_slots(args, source: str, next_slot: float, log, run_slot_fn, discov
                 run_marked(source, run_sales, source, log)
         except Exception as exc:
             log(f"✗ Sales error: {type(exc).__name__}: {exc}")
+        try:                                   # La Maddalena, once a day (sea_sales)
+            import sea_sales
+            if sea_sales.due(source):
+                run_marked(source, sea_sales.run, source, log)
+        except Exception as exc:
+            log(f"✗ La Maddalena error: {type(exc).__name__}: {exc}")
         try:                                   # Subito.it private landlords (fetch_subito)
             from fetch_subito import subito_due, run_subito
             if subito_due():                   # either daemon; a lock keeps it to one

@@ -178,7 +178,7 @@ async function _lmLoadPhotos(l) {
 // that follows the finger and snaps photo by photo. Arrows scroll the strip.
 function _cardListing(id) {
   return ALL_RENT.find(x => String(x.id) === id)
-      || (typeof ALL_SALE !== 'undefined' && ALL_SALE.find(x => String(x.id) === id))
+      || (typeof ALL_SALE !== 'undefined' && allSaleRows().find(x => String(x.id) === id))
       || (typeof _savedRows !== 'undefined' && _savedRows.find(x => String(x.id) === id));
 }
 
@@ -480,7 +480,7 @@ async function _pfbSave(b, clear = false) {
     if (!r || r.error) throw new Error(r && r.error);
     const l = [typeof _lmListing !== 'undefined' ? _lmListing : null,
                ...(typeof ALL_RENT !== 'undefined' ? ALL_RENT : []),
-               ...(typeof ALL_SALE !== 'undefined' ? ALL_SALE : [])].find(x => x && String(x.id) === id);
+               ...(typeof ALL_SALE !== 'undefined' ? allSaleRows() : [])].find(x => x && String(x.id) === id);
     if (l) {
       Object.assign(l, r.listing);
       const know = document.querySelector('#listingModal .lm-know');
@@ -540,7 +540,7 @@ function _lmSummaryHtml(l, kind) {
   let top, money, own = '';
   if (kind === 'sale') {
     const psqm = l.ask_psqm || (l.sqm ? Math.round(l.price / l.sqm) : null);
-    const vs = _vsNearbyHtml(l.comps_sale_delta_pct, t('sale.delta_tip', { n: l.comps_sale_n || 0 }));
+    const vs = _vsNearbyHtml(l.comps_sale_delta_pct, saleDeltaTip(l));
     top = `<span class="lm-sum-price">€${fmt(l.price)}</span>`;
     money = psqm ? `<div class="card-money"><span>€${fmt(Math.round(psqm))}/m²</span>${vs ? '<i aria-hidden="true">·</i>' + vs : ''}</div>` : '';
     own = _ownLineHtml(l, saleFilters());
@@ -596,12 +596,13 @@ function _lmKnowHtml(l, kind) {
   if (kind !== 'sale' && l.price_suspect) basis = t('card.suspect');
   else if (dp == null) basis = t(kind === 'sale' ? 'sale.no_comps' : 'lm.no_comps');
   else {
-    basis = m ? t(kind === 'sale' ? 'know.basis_sale_m' : 'know.basis', { n: fmt(n || 0), m: fmt(Math.round(m)) })
+    basis = kind === 'sale' && !n ? t('sale.omi_tip').replace(/^./, c => c.toLowerCase())
+              : m ? t(kind === 'sale' ? 'know.basis_sale_m' : 'know.basis', { n: fmt(n || 0), m: fmt(Math.round(m)) })
               : t(kind === 'sale' ? 'know.basis_sale' : 'know.basis_nom', { n: fmt(n || 0) });
     const gv = scoreSettings.rent_gv_z_max ?? -1.1;
     if (kind !== 'sale' && dp < 0 && l.price_z != null) basis += '; ' + t(l.price_z <= gv ? 'lm.strong_discount' : 'lm.normal_discount');
     if (confKey === 'medium') basis += '; ' + t('know.fair_comp');
-    else if (confKey === 'low') basis += '; ' + t('know.rough');
+    else if (confKey === 'low' && n) basis += '; ' + t('know.rough');
   }
   rows.push(row(lead, tone, esc(basis)));
   // 2. Photos.
@@ -782,7 +783,7 @@ function _lmScaleHtml(l, kind) {
 function _lmPriceVsHtml(l, kind) {
   const esc = escapeHtml, sale = kind === 'sale';
   const scale = _lmScaleHtml(l, kind);
-  const method = sale ? t('sale.delta_tip', { n: l.comps_sale_n || 0 }) : compsMethodTip(l);
+  const method = sale ? saleDeltaTip(l) : compsMethodTip(l);
   const n = sale ? 0 : (l.comps_n || 0);
   if (!scale && !method) return '';
   return `<section class="lm-sec" id="lmVs">
@@ -801,7 +802,8 @@ function _lmLocationHtml(l) {
   const near = (ic, label, val) => val == null ? '' : `<li>${icon(ic)}<span>${label}</span><span class="lm-muted">${esc(val)}</span></li>`;
   const lines = l.metro_nearest_name ? _stationLines(l.metro_nearest_name).map(x => `<b class="mline" style="--ml:${_MLINE[x]}"${x === 'M3' ? ' data-dark' : ''}>${x}</b>`).join('') : '';
   const metroLabel = l.metro_nearest_name ? `${lines}${esc(l.metro_nearest_name)}` : esc(t('lm.metro'));
-  const metroVal = placeKind(l) === 'zone' ? t('lm.from_zone_centre') : l.geo_precision === 'metro' ? t('lm.metro_named')
+  const sea = isSea(l) ? seaDistances(l) : null, far = m => `${placeKind(l) === 'exact' ? '' : '~'}${_seaWalk(m)}`;
+  const metroVal = isSea(l) ? null : placeKind(l) === 'zone' ? t('lm.from_zone_centre') : l.geo_precision === 'metro' ? t('lm.metro_named')
                  : l.metro_walk_min != null ? t('lm.walk', { n: l.metro_walk_min }) : dist(l.metro_nearest_dist_m);
   const approx = placeKind(l) !== 'exact' && l.latitude != null;
   const snip = lmMapSnipHtml(l);
@@ -809,6 +811,7 @@ function _lmLocationHtml(l) {
     <h3 class="lm-sec-title">${esc(t('lm.location'))}</h3>
     ${snip ? `<div class="lm-map-wrap">${snip.replace(/<a class="lm-maplink"[\s\S]*<\/a>/, '')}${approx ? `<span class="lm-map-approx">${esc(t('know.approx'))}</span>` : ''}</div>` : ''}
     <ul class="lm-near">
+      ${sea ? near('beach', esc(sea.beachName || t('sea.beach')), far(sea.beach)) + near('anchor', esc(t('sea.port')), far(sea.port)) : ''}
       ${near('train', metroLabel, metroVal)}
       ${near('bus', esc(t('lm.tram')), dist(l.tram_nearest_dist_m))}
       ${near('shopping-cart', esc(t('lm.supermarket')), dist(l.supermarket_nearest_dist_m))}
@@ -904,8 +907,8 @@ function _lmActionsHtml(l, kind) {
 // the summary has scrolled under it.
 function _lmHeadHtml(l, kind) {
   const esc = escapeHtml;
-  const zone = formatAddress(l.neighbourhood) || '';
-  const street = l.address ? formatAddress(String(l.address).replace(/,?\s*milano\s*$/i, '')) : '';
+  const zone = formatAddress(_saleZone(l)) || '';
+  const street = _saleStreet(l);
   const place = zone && street && street.toLowerCase() !== zone.toLowerCase()
     ? `<span class="place-zone">${esc(zone)}</span><span class="place-street"> · ${esc(street)}</span>`
     : esc(zone || street || (l.title || '').trim() || '–');

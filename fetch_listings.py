@@ -304,8 +304,9 @@ CITY_COMUNE_BBOX: dict[str, dict[str, float]] = {
                "lng_min": 12.235, "lng_max": 12.730},
     "napoli": {"lat_min": 40.782, "lat_max": 40.920,
                "lng_min": 14.140, "lng_max": 14.380},
-    "la_maddalena": {"lat_min": 41.165, "lat_max": 41.250,
-                     "lng_min":  9.345, "lng_max":  9.475},
+    # La Maddalena and Caprera up to Porto Massimo — not Palau, across the water.
+    "la_maddalena": {"lat_min": 41.200, "lat_max": 41.265,
+                     "lng_min":  9.360, "lng_max":  9.490},
 }
 
 # Distance phrase: "a X km da Milano" / "a soli X km" — listings that

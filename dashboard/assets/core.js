@@ -124,7 +124,7 @@ const SupabaseClient = {
     // took 2.5–8 s to build and hit the 8 s statement timeout under load;
     // 500 take ~1–2.5 s (2026-10-28, after migration 022's index).
     const PAGE = 500, WAVE = 3;
-    const _city = (typeof currentCity === 'string' && currentCity) || 'milano';
+    const _city = opts.city || (typeof currentCity === 'string' && currentCity) || 'milano';
     let select = listingType === 'rental' ? this._RENT_COLUMNS : '*';
     this.lastLoadPartial = false;
 

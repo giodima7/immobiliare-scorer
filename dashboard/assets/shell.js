@@ -450,6 +450,10 @@ function showActionToast(msg, actionLabel, onAction, ms = 4500) {
 
 // ── Live-API vs static-mode detection ────────────────────────────────────────
 let IS_LIVE = false;   // true when running via api.py locally
+// Resolves once IS_LIVE is settled: a page reopened on For sale started loading
+// before the check and read the online copy instead of this computer's.
+let _liveSettled;
+const LIVE_KNOWN = new Promise(r => { _liveSettled = r; });
 
 async function applyStaticMode() {
   // ── Hide all data-pulling / server-only controls ──────────────────────────
@@ -563,6 +567,7 @@ async function init() {
     }
   }
   _liveKnown = true;   // loadRentals() may run now (see rentals.js)
+  _liveSettled();
   if (!IS_LIVE) {
     applyStaticMode();
   } else {
@@ -719,13 +724,13 @@ function switchTab(tab, opts) {
     renderForYou();
     // Both kinds of listing feed it; their loaders render it again as each arrives.
     if (!ALL_RENT.length) loadRentals();
-    if (!ALL_SALE.length) loadSales();
+    if (!ALL_SALE.length) loadSales('milano');
   } else if (tab === 'rentals') {
     startScannerPoll();
     if (!ALL_RENT.length) loadRentals();
   } else if (tab === 'sales') {
     stopScannerPoll();
-    if (!ALL_SALE.length) loadSales(); else renderSales();
+    if (!saleRows().length) loadSales(); else renderSales();
   } else if (tab === 'map') {
     stopScannerPoll();
     ensureLeaflet().then(() => {

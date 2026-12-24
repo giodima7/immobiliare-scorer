@@ -486,7 +486,7 @@ function _fyInitForm() {
           const patch = {};
           for (const [fid, key] of Object.entries(_FY_FIELDS)) patch[key] = num(fid);
           if (!patch.share) patch.share = FY_DEFAULTS.share;
-          Storage.set('saleFilters', Object.assign(saleFilters(),
+          _storeSaleFilters(Object.assign(saleFilters(),
             { down: num('fyDown') || 20, rate: num('fyRate') || 3.5, years: num('fyYears') || 25 }));
           _fySave(patch);
         }, 300);

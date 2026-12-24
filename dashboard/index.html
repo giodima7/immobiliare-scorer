@@ -749,6 +749,10 @@
   <!-- Same bar as Rentals (#filterBar): areas, max price, rooms, m², deals,
        sort, "More filters" (mortgage inputs, condition, listed, source). -->
   <div class="filters fbar" id="saleFilterBar">
+    <div class="seg sale-place" id="sPlace" role="group" data-i18n-aria="sale.place" aria-label="Where">
+      <button type="button" class="seg-btn active" data-splace="milano" aria-pressed="true" data-i18n="city.milano">Milan</button>
+      <button type="button" class="seg-btn" data-splace="la_maddalena" aria-pressed="false" data-i18n="city.la_maddalena">La Maddalena</button>
+    </div>
     <div class="fb-row">
       <div class="msd-wrap fb-area" id="saleAreaWrap">
         <button type="button" class="msd-trigger" id="saleAreaTrigger">All areas</button>
@@ -761,7 +765,7 @@
           </div>
         </div>
       </div>
-      <div class="fb-mz" role="group" aria-label="My zones" data-i18n-aria="mz.label">
+      <div class="fb-mz no-sea" role="group" aria-label="My zones" data-i18n-aria="mz.label">
         <button type="button" class="btn btn-secondary fb-btn fb-myzones" id="sMyZones" aria-pressed="false" data-i18n-title="mz.tip" title="Only your zones: A and B">
           <svg class="i" aria-hidden="true"><use href="assets/icons.svg#map-pin"></use></svg><span data-i18n="mz.label">My zones</span>
         </button>
@@ -792,7 +796,7 @@
       <div class="seg" id="sDealFilter" role="group" data-i18n-aria="fb.deal_type" aria-label="Deals">
         <button type="button" class="seg-btn active" data-sdeal="" aria-pressed="true" data-i18n="gem.all">All</button>
         <button type="button" class="seg-btn" data-sdeal="below" aria-pressed="false" data-i18n="sale.deal_below">10%+ below nearby</button>
-        <button type="button" class="seg-btn" data-sdeal="yield" aria-pressed="false" data-i18n="sale.deal_yield">Yield 5%+</button>
+        <button type="button" class="seg-btn no-sea" data-sdeal="yield" aria-pressed="false" data-i18n="sale.deal_yield">Yield 5%+</button>
       </div>
       <label class="fb-field fb-sort" data-i18n-title="fb.min_photo" title="Photo grade (Sonnet or yours)">
         <svg class="i" aria-hidden="true"><use href="assets/icons.svg#photo"></use></svg>
@@ -828,7 +832,7 @@
       <div class="fb-panel-foot">
         <label class="fb-check"><input type="checkbox" id="sIncludeUnknown">
           <span data-i18n="fb.include_unknown">Include listings where it's not known yet</span></label>
-        <label class="fb-check"><input type="checkbox" class="hide-ringhiera" id="sHideRinghiera">
+        <label class="fb-check no-sea"><input type="checkbox" class="hide-ringhiera" id="sHideRinghiera">
           <span data-i18n="must.no_ringhiera">Hide case di ringhiera</span></label>
       </div>
       <p class="fb-hint" data-i18n="fb.must_hint">Counts are listings known to have it. Unknowns shrink daily as listing pages are read.</p>
@@ -866,7 +870,7 @@
             <option value="6">6+</option>
           </select>
         </div>
-        <div class="field">
+        <div class="field no-sea">
           <label class="field-label" for="sMaxMetro" data-i18n="filter.max_metro">Metro within</label>
           <select id="sMaxMetro" class="input">
             <option value="" data-i18n="filter.any">Any</option>
