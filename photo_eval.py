@@ -701,7 +701,7 @@ FIELDS = ("photos_usable", "rooms_seen", "bedrooms", "features", "tags", "condit
 # no-bedroom / tiny-kitchen / rooms-not-shown flags, after the user's
 # examples. Readings of an older version are re-read (focus areas and
 # labelled listings first, after the unread ones — cmd_select).
-RUBRIC_VERSION = 7
+RUBRIC_VERSION = 8
 # 3 (2026-10-19): unseen rooms lower the confidence, not the grade (the user:
 # "not shown is missing information, why penalise it"). Only v2 readings
 # that flagged rooms_not_shown / few_photos are read again (1,374 of 1,803).
@@ -768,6 +768,11 @@ def _may_lack_living(r: dict, l: dict | None) -> bool:
 # since 2026-12-24 the sales too (~60 flats up to EUR 450,000).
 
 
+# 8 (2026-12-24): the bathroom's window and a resin floor are answers of their
+# own, and "far_end" stands between a kitchen apart and a sofa facing it.
+# Read again only where one of them would lift the verdict: second_look().
+
+
 def _wants_home_check(l: dict | None) -> bool:
     """A flat the user would live in. A queue item (no coordinates) was
     chosen by cmd_select already."""
@@ -785,7 +790,8 @@ def second_look(r: dict | None, l: dict | None = None) -> bool:
     (2026-12-24, Casa.it 54633207: "perdiamo opportunità così"), read again
     once. Either it contradicts itself — graded 8 or more, yet a sofa facing
     the kitchen or a small living room — or it was never asked an answer (the
-    bathroom's window, a resin floor) that alone would lift its verdict."""
+    bathroom's window, a resin floor, the kitchen at the far end) that would
+    lift its verdict."""
     lv = (r or {}).get("living") or {}
     if not lv.get("kitchen") or r.get("by_user") or not _wants_home_check(l):
         return False
@@ -793,14 +799,17 @@ def second_look(r: dict | None, l: dict | None = None) -> bool:
     if ((r.get("grade") or 0) >= HOME_GRADE and (lv["kitchen"] == "in_living" or lv.get("size") == "small")
             and (r.get("looks") or 1) < 2):
         return True
-    if "bathroom_window" in r:
+    if r.get("rubric", 1) >= 8:
         return False
     known = home_answers(r, l)
     best = {**known, "living": {**known["living"]}}
-    if known.get("bathroom_window") is None:
-        best["bathroom_window"] = True
-    if best["living"].get("floor") == "other":
-        best["living"]["floor"] = "resin"
+    if "bathroom_window" not in r:          # some rubric-7 readings of 24 Dec were asked these two
+        if known.get("bathroom_window") is None:
+            best["bathroom_window"] = True
+        if best["living"].get("floor") == "other":
+            best["living"]["floor"] = "resin"
+    if lv["kitchen"] == "in_living":
+        best["living"]["kitchen"] = "far_end"
     return casa_vera(best) != casa_vera(known)
 
 

@@ -2388,6 +2388,10 @@ TERRACE_POINTS = 4
 #     "no". Points alone can't refuse a flat graded HOME_GRADE or more — only
 #     a reason the user gave can (sofa facing the kitchen, small living room,
 #     a flag) — and with the points of a "yes" its living room may be normal.
+# The same day, Immobiliare 134663967 (one long room, the hob at one end, the
+# sofa facing a TV bench by the glass door at the other): "c'è abbastanza
+# spazio, magari non dà sì ma dà quasi". The reading only had "apart" or "the
+# sofa faces the kitchen"; "far_end" is the answer between — "almost" at best.
 # tests/test_casa_vera.py holds the user's own verdicts against these rules.
 HOME_GRADE = 8
 HOME_KEYS = ("living", "entrance", "wardrobes", "bathroom_window", "grade", "red_flags")
@@ -2429,13 +2433,14 @@ def casa_vera(r: dict, to_redo: bool = False) -> str | None:
         return "no"
     if flags & CASA_VERA_NO_FLAGS or (r.get("grade") or 0) < 6:
         verdict = "no"
-    elif points >= 4.5 and (lv.get("size") == "generous" or good):
+    elif points >= 4.5 and (lv.get("size") == "generous" or good) and lv["kitchen"] != "far_end":
         verdict = "yes"
     else:
         verdict = "almost" if points >= 2.5 or good else "no"
     # The floor, the finishes and the wardrobes can be bought with the works;
     # walls, windows and the storey can't.
     if (verdict == "no" and to_redo and lv.get("size") == "generous"
+            and lv["kitchen"] != "far_end"
             and not flags & (CASA_VERA_NO_FLAGS - {"works_needed"}) and _home_points(r, redone=True) >= 4.5):
         return "redo"
     return verdict

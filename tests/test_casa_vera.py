@@ -79,13 +79,23 @@ class CasaVera(unittest.TestCase):
         self.assertLessEqual(off, known)
 
 
+    def test_kitchen_at_the_far_end_is_almost_at_best(self):
+        monte_nero = {"living": {"kitchen": "far_end", "size": "normal", "floor": "parquet", "windows": "big"},
+                      "wardrobes": "large", "grade": 7, "red_flags": ["rooms_not_shown"]}      # Immobiliare 134663967
+        self.assertEqual(casa_vera(monte_nero), "almost")
+        self.assertEqual(casa_vera(reading(living={"kitchen": "far_end", "size": "generous", "floor": "parquet"}, grade=9)), "almost")
+        self.assertEqual(casa_vera(reading(living={"kitchen": "far_end", "size": "small"}, grade=9)), "no")
+        self.assertIn('"far_end"', pe.PROMPT.read_text())
+
+
 class SecondLook(unittest.TestCase):
     def test_contradiction_is_read_again_once(self):
         r = reading(living={"kitchen": "in_living"}, bathroom_window=True)
         self.assertTrue(pe.second_look(r))
         self.assertTrue(pe.outdated({**r, "rubric": pe.RUBRIC_VERSION}))
-        self.assertFalse(pe.second_look({**r, "looks": 2}))
-        self.assertFalse(pe.second_look({**r, "grade": 7}))
+        self.assertFalse(pe.second_look({**r, "looks": 2, "rubric": 8}))
+        self.assertFalse(pe.second_look({**r, "grade": 7, "rubric": 8}))
+        self.assertTrue(pe.second_look({**r, "grade": 7, "rubric": 7}))                # "far_end" wasn't an answer yet
         self.assertFalse(pe.second_look({**r, "by_user": True}))
 
     def test_missing_answer_that_would_lift_the_verdict(self):
