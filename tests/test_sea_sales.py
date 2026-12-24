@@ -44,6 +44,9 @@ class Place(unittest.TestCase):
         self.assertEqual(ss.street_of(flat(address="Via Giuseppe Garibaldi, 12, La Maddalena SS")),
                          ss.street_of(flat()))
         self.assertIsNone(ss.street_of(flat(address="La Maddalena")))
+        for address in ("Via Giuseppe Garibaldi s.n.c, Centro Storico - Cala Gavetta, La Maddalena",
+                        "Traversa di Via Giuseppe Garibaldi, Punta Tegge, La Maddalena"):
+            self.assertEqual(ss.street_of(flat(address=address)), ss.street_of(flat()), address)
 
     def test_placed_by_another_listing_on_the_street(self):
         rows = [flat(), flat(id="id_2", source="idealista_sale", latitude=None, longitude=None)]

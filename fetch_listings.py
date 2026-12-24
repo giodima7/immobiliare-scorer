@@ -170,15 +170,20 @@ def _parse_count_plus(raw) -> Optional[int]:
 # is_fake=True; scoring.score_sale_listing short-circuits the flag the
 # same way it does for is_auction / is_nuda_proprieta.
 #
-# Two signal families:
-#   1. Foreign country / city mentions — always a fake in an Italian city
-#      search.
+# Three signals:
+#   1. A foreign place: as a whole word, in the title or after "a / in" at the
+#      start of the text, never in a street's name.
 #   2. Coastal-amenity language ("vista mare", "spiaggia privata") — fake
 #      in inland cities (Milano, Roma), legitimate in coastal ones
 #      (Napoli, La Maddalena). Whitelist via _SEA_VIEW_OK_CITIES.
 #   3. All-caps title heuristic — scam agencies write the title in
 #      SHOUTING because they're chasing impressions. Real Italian agents
 #      use title case.
+#
+# Until 2026-12-24 the places were looked for inside words and anywhere:
+# "trasporto", "rapporto" and "porto turistico" read as Porto, "discreta" as
+# Crete, Piazza Tirana as Albania, an agency's "Paris • Dubai" as the Gulf.
+# On that day it hid 44 sales and 79 rentals in Milan, not one of them foreign.
 _FAKE_FOREIGN_KEYWORDS: tuple[str, ...] = (
     # Albania
     "albania", "albanian", "tirana", "durres", "saranda", "vlora", "vlore",
@@ -187,11 +192,12 @@ _FAKE_FOREIGN_KEYWORDS: tuple[str, ...] = (
     # Other Balkans / Med
     "montenegro", "podgorica", "budva",
     "turchia", "turkey", "istanbul", "antalya",
-    "portogallo", "portugal", "lisbona", "porto",
+    "portogallo", "portugal", "lisbona", "oporto",
     "grecia", "greece", "atene", "athens", "creta",
     "croazia", "croatia", "zagabria", "dubrovnik",
     "marocco", "morocco", "marrakech", "casablanca",
-    # Bait language
+)
+_BAIT_PHRASES: tuple[str, ...] = (
     "shop like a billionaire",
     "invest abroad",
     "acquista all'estero",
@@ -210,33 +216,41 @@ _SEA_VIEW_KEYWORDS: tuple[str, ...] = (
 _SEA_VIEW_OK_CITIES: frozenset[str] = frozenset({"napoli", "la_maddalena"})
 
 
-def detect_fake_listing(title: str, description: str, city: str = "milano") -> bool:
+_PLACES     = "|".join(map(_re.escape, _FAKE_FOREIGN_KEYWORDS))
+# "Piazza Tirana", "Via Pietro Marocco", "fermata Tirana": a street or a stop.
+_STREET_RX  = _re.compile(r"\b(?:via|viale|v\.le|piazza|p\.?zza|piazzale|p\.?le|largo|corso|c\.so|vicolo|"
+                         r"fermata|metro|quartiere)\s+(?:[\w.']+\s+){0,2}?(?:%s)\b" % _PLACES, _re.I)
+_PLACE_RX   = _re.compile(r"\b(?:%s)\b" % _PLACES, _re.I)
+_PLACED_RX  = _re.compile(r"\b(?:a|ad|in|at|to)\s+(?:%s)\b" % _PLACES, _re.I)
+_BAIT_RX    = _re.compile("|".join(map(_re.escape, _BAIT_PHRASES)), _re.I)
+_SEA_RX     = _re.compile(r"\b(?:%s)\b" % "|".join(map(_re.escape, _SEA_VIEW_KEYWORDS)), _re.I)
+
+
+def detect_fake_listing(title: str, description: str, city: str = "milano", caps: bool = True) -> bool:
     """
     Returns True if this looks like a fraudulent bait-and-switch — an
     Italian city listing that actually advertises foreign property or
     impossible amenities (sea view in Milan etc.).
 
-    Only scans the first 1000 chars of the description so we don't false
-    positive on listings that mention a foreign country incidentally
-    ("renovated by Albanian craftsmen", "the previous owner moved to
-    Portugal", etc.) deep in the body.
+    Only scans the first 1000 chars of the description, and the first 300
+    for a place: further down it is the agency's own offices or a passing
+    mention. caps=False leaves the all-caps-title rule out.
     """
-    text  = ((title or "") + " " + (description or "")[:1000]).lower()
-    city  = (city or "milano").lower()
+    title, text = title or "", (description or "")[:1000]
 
-    # 1. Foreign country / city mentions — always fake in an IT search.
-    if any(kw in text for kw in _FAKE_FOREIGN_KEYWORDS):
+    # 1. A foreign place, or bait language.
+    if (_PLACE_RX.search(_STREET_RX.sub(" ", title)) or _PLACED_RX.search(_STREET_RX.sub(" ", text[:300]))
+            or _BAIT_RX.search(f"{title} {text}")):
         return True
 
     # 2. Coastal-amenity language — only flag for inland cities.
-    if city not in _SEA_VIEW_OK_CITIES:
-        if any(kw in text for kw in _SEA_VIEW_KEYWORDS):
-            return True
+    if (city or "milano").lower() not in _SEA_VIEW_OK_CITIES and _SEA_RX.search(f"{title} {text}"):
+        return True
 
     # 3. All-caps title heuristic. Skip very short titles (≤ 3 words)
     #    because "VILLA IN VENDITA" can come from a legit agent header.
-    title_words = (title or "").split()
-    if len(title_words) >= 4:
+    title_words = title.split()
+    if caps and len(title_words) >= 4:
         long_words = [w for w in title_words if len(w) > 2]
         if long_words:
             caps_ratio = sum(1 for w in long_words if w.isupper()) / len(long_words)
@@ -244,6 +258,11 @@ def detect_fake_listing(title: str, description: str, city: str = "milano") -> b
                 return True
 
     return False
+
+
+# "asta" as a word: inside one it hid every sale titled Guastalla or
+# Castaldi (53 in Milan, 2026-12-24).
+_AUCTION_WORD_RX = _re.compile(r"\bast[ae]\b", _re.I)
 
 
 # ── Misrepresented-address detection ──────────────────────────────────────────
@@ -1047,10 +1066,7 @@ def parse_listing(item: dict, city_key: str, city_label: str) -> Optional[dict]:
     is_auction = bool(
         re_data.get("isAuction") or re_data.get("auction")
         or prop.get("isAuction")  or prop.get("auction")
-        or "asta" in _typology_name
-        or "asta" in _title_lower
-        or "asta" in _contract
-        or "asta" in _category
+        or _AUCTION_WORD_RX.search(" ".join((_typology_name, _title_lower, _contract, _category)))
         or "auction" in _contract
         or "auction" in _category
     )
