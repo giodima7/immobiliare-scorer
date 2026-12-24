@@ -339,14 +339,41 @@ function monthlyCost(l) {
 }
 
 // ── Floor display helpers ─────────────────────────────────────────────────────
+// Piano rialzato: a few steps up from the street, though the sites count it as
+// floor 1. Not a first floor for "Min floor" (2026-12-24, the user); same test
+// as focus_areas.raised_ground.
+function isRaised(l) {
+  return /rialzat/i.test(`${l.floor_label || ''} ${l.floor || ''}`) || String(l.floor || '').trim().toUpperCase() === 'R';
+}
+// The floor the "Min floor" filters compare; an unknown one never passes.
+function floorForFilter(l) { return l.floor_n == null ? -999 : isRaised(l) ? Math.min(0, l.floor_n) : l.floor_n; }
+
+// ── How well the position is known ────────────────────────────────────────────
+// 'exact' | 'about' (the street without its number, or the site's rough pin:
+// ~100–140 m off, up to 700) | 'zone' (the middle of a neighbourhood) |
+// 'metro'. Same rule as focus_areas.place_kind: Idealista's titles tell a
+// zone ("Bilocale a Corso Genova") from a street ("Bilocale in …").
+function _hasHouseNumber(address) {
+  const p = String(address || '').split(',').map(s => s.trim()).filter(s => s && !/^(milano|milan|mi|italia|italy)$/i.test(s));
+  const num = '\\d{1,4}\\s*/?\\s*[a-z]?(?![a-z0-9])(?:\\s*[/-]\\s*\\w{1,4}|\\s+\\d{1,4})?$';
+  return !!p.length && (new RegExp('^\\D*?[\\s,]+' + num, 'i').test(p[0]) || (p.length > 1 && new RegExp('^' + num, 'i').test(p[1])));
+}
+function placeKind(l) {
+  const g = l.geo_precision, src = l.source || '', address = l.address || '';
+  if (g === 'zone' || g === 'metro') return g;
+  if (g === 'civico' || _hasHouseNumber(address)) return 'exact';
+  if (g === 'street' || g === 'near') return 'about';
+  if (src.startsWith('idealista')) return address && (l.title || '').includes(` a ${address}`) ? 'zone' : 'about';
+  return src === 'casait' ? 'about' : 'exact';
+}
+
 function _floorLabel(l) {
   const fn = l.floor_n;
   if (fn == null) return l.floor_label || null;
   if (fn <= -2) return t('floor.basement');
   if (fn === -1) return t('floor.semi');
+  if (fn <= 1 && isRaised(l)) return t('floor.raised');
   if (fn === 0) return t('floor.ground');
-  // Legacy: old data had R→-1 incorrectly; detect via raw floor field
-  if (fn === 1 && l.floor === 'R') return t('floor.raised');
   return t('floor.n', { n: fn });
 }
 

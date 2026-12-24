@@ -53,6 +53,12 @@ def norm_street(s: str) -> str:
     return " ".join(words)
 
 
+# "18", "18A", "18/A" — and Idealista's "76 /7", "100 -104", "8 8": a stair or
+# a range after the building's number, which is the first one. Until
+# 2026-12-24 these read as no number at all (77 live ads, up to 1.5 km off).
+_NUMBER = r"\d{1,4}\s*/?\s*[a-zA-Z]?(?![a-zA-Z0-9])(?:\s*[/-]\s*\w{1,4}|\s+\d{1,4})?"
+
+
 def split_address(address: str) -> tuple[str, str | None]:
     """("via carlo perini", "18") from "Via Carlo Perini, 18, Quarto
     Oggiaro, Milano" — or a number written inside the first part
@@ -62,13 +68,14 @@ def split_address(address: str) -> tuple[str, str | None]:
     if not parts:
         return "", None
     street, number = parts[0], None
-    m = re.match(r"^(.*?)[\s,]+(\d{1,4}\s*[/]?\s*[a-zA-Z]?)$", street)
+    m = re.match(rf"^(.*?)[\s,]+({_NUMBER})$", street)
     if m and not re.search(r"\d", m.group(1)):
         street, number = m.group(1), m.group(2)
-    elif len(parts) > 1 and re.match(r"^\d{1,4}\s*[/]?\s*[a-zA-Z]?$", parts[1]):
+    elif len(parts) > 1 and re.match(rf"^{_NUMBER}$", parts[1]):
         number = parts[1]
     if number:
-        number = re.sub(r"[\s/]", "", number).upper()
+        n = re.match(r"(\d{1,4})\s*/?\s*([a-zA-Z]?)(?![a-zA-Z0-9])", number)
+        number = (n.group(1) + n.group(2)).upper()
     return norm_street(street), number
 
 

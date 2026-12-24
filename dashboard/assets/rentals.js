@@ -105,7 +105,7 @@ function applyRentFilters(data, f) {
       if (l.metro_nearest_dist_m > f.maxMetro) return false;
     }
     if (f.minFloor > -999) {
-      if ((l.floor_n ?? -999) < f.minFloor) return false;
+      if (floorForFilter(l) < f.minFloor) return false;
     }
     if (f.elevator && !(l.elevator === true || (f.includeUnknown && l.elevator == null))) return false;
     if (!passesExtraFilters(l, f)) return false;

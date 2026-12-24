@@ -293,16 +293,18 @@ def enrich_rows(rows: list) -> int:
 
 
 def _relocate(rows: list) -> int:
-    """Zone-only sales to the street their text names (fetch_subito
-    relocate_zone_only); neighbourhood names from sales and rentals, as the
-    rentals cover the whole city."""
+    """Sales to the house number their text gives (stated_address), else
+    zone-only ones to the street it names (fetch_subito relocate_zone_only);
+    neighbourhood names from sales and rentals, as the rentals cover the
+    whole city."""
     try:
         from fetch_subito import relocate_zone_only
+        from stated_address import place_stated
         try:
             rentals = json.loads(RENTALS_PATH.read_text())
         except (OSError, ValueError):
             rentals = []
-        return relocate_zone_only(rows, rows + rentals)
+        return place_stated(rows, rows + rentals) + relocate_zone_only(rows, rows + rentals)
     except Exception as exc:
         print(f"  [place] skipped ({type(exc).__name__}: {exc})")
         return 0

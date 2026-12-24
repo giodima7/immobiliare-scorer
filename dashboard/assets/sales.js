@@ -285,7 +285,7 @@ function _saleMatches(l, f) {
   if (f.source && (l.source || 'sale') !== f.source) return false;
   // As Rentals: an unknown floor or metro distance doesn't pass; an unknown
   // energy class does (partial data).
-  if (f.minFloor !== '' && (l.floor_n ?? -999) < Number(f.minFloor)) return false;
+  if (f.minFloor !== '' && floorForFilter(l) < Number(f.minFloor)) return false;
   if (f.maxMetro && (l.metro_nearest_dist_m == null || l.metro_nearest_dist_m > Number(f.maxMetro))) return false;
   if (f.minEnergy && l.energy_class && (ENERGY_RANK[l.energy_class] || 0) < (ENERGY_MIN_RANK[f.minEnergy] || 0)) return false;
   if (f.minPhoto && !(l.photo_grade != null && l.photo_grade >= Number(f.minPhoto))) return false;   // not graded yet: out
