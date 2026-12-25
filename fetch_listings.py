@@ -218,8 +218,17 @@ _SEA_VIEW_OK_CITIES: frozenset[str] = frozenset({"napoli", "la_maddalena"})
 
 _PLACES     = "|".join(map(_re.escape, _FAKE_FOREIGN_KEYWORDS))
 # "Piazza Tirana", "Via Pietro Marocco", "fermata Tirana": a street or a stop.
-_STREET_RX  = _re.compile(r"\b(?:via|viale|v\.le|piazza|p\.?zza|piazzale|p\.?le|largo|corso|c\.so|vicolo|"
-                         r"fermata|metro|quartiere)\s+(?:[\w.']+\s+){0,2}?(?:%s)\b" % _PLACES, _re.I)
+_STREET_WORDS = (r"\b(?:via|viale|v\.le|piazza|p\.?zza|piazzale|p\.?le|largo|corso|c\.so|vicolo|"
+                 r"fermata|metro|quartiere)\s+")
+
+
+def _street_rx(places: str):
+    """A street, square or stop named after one of `places`, with up to three
+    words between ("Via Pinamonte da Vimercate", "Via Marco d'Agrate")."""
+    return _re.compile(_STREET_WORDS + r"(?:[\w.'’]+\s+){0,3}?(?:[dl]['’]\s*)?(?:%s)\b" % places, _re.I)
+
+
+_STREET_RX  = _street_rx(_PLACES)
 _PLACE_RX   = _re.compile(r"\b(?:%s)\b" % _PLACES, _re.I)
 _PLACED_RX  = _re.compile(r"\b(?:a|ad|in|at|to)\s+(?:%s)\b" % _PLACES, _re.I)
 _BAIT_RX    = _re.compile("|".join(map(_re.escape, _BAIT_PHRASES)), _re.I)
@@ -328,70 +337,72 @@ CITY_COMUNE_BBOX: dict[str, dict[str, float]] = {
                      "lng_min":  9.360, "lng_max":  9.490},
 }
 
-# Distance phrase: "a X km da Milano" / "a soli X km" — listings that
-# admit they're 3+ km away from the claimed city are misrepresented.
-# "a (soli) X km (ca/circa) da [milano/roma/napoli]"
-#   - The optional "circa"/"ca." carries its own leading space so the
-#     pattern still matches "a 8 km da Milano" without it.
-#   - "\d*" lets the decimal "5,5" notation through ("a 5,5 km da Milano").
+# "a X km da Milano": the text admits the flat is outside. Only from the city
+# itself: "a 4 km dal centro di Milano" is Bovisa, and "a 7 km dall'aeroporto
+# di Milano Linate" a flat by the Centrale station.
 _DISTANCE_PATTERN = _re.compile(
-    r"a\s+(?:solo|soli)?\s*(\d+)[\s,.]?\d*\s*km(?:\s+(?:ca\.?|circa))?\s+da"
-)
+    r"\ba\s+(?:(?:solo|soli|circa|ca\.?)\s+)?(\d+)(?:[.,]\d+)?\s*km(?:\s+(?:ca\.?|circa))?\s+da\s+(milano|roma|napoli)\b"
+    r"(?!\s+(?:linate|malpensa|centrale|cadorna|centro|duomo|rogoredo|lambrate|porta|p\.ta|fiumicino|termini))", _re.I)
+
+# Towns whose names are also something else in the listings: Corso Magenta and
+# "zona Magenta", "ad opera di", Rho Fiera and Pero on the metro. They count
+# only with the province or as "comune di".
+AMBIGUOUS_COMUNI: frozenset[str] = frozenset({"magenta", "opera", "pero", "rho"})
+
+_TOWN_RX: dict = {}
+
+
+def _town_rx(city: str):
+    """(streets named after the towns, a town stated as the flat's own place)."""
+    if city not in _TOWN_RX:
+        towns = sorted(ADJACENT_COMUNI_BY_CITY[city], key=len, reverse=True)
+        every = "|".join(map(_re.escape, towns))
+        clear = "|".join(_re.escape(t) for t in towns if t not in AMBIGUOUS_COMUNI)
+        prov  = {"milano": "mi|milano", "roma": "rm|roma", "napoli": "na|napoli"}[city]
+        _TOWN_RX[city] = (_street_rx(every), _re.compile(
+            rf"\b(?:a|ad|in)\s+(?:centro\s+(?:a|di)?\s*)?(?P<a>{clear})\b"
+            rf"|\bcomune\s+di\s+(?P<b>{every})\b"
+            rf"|\b(?:a|ad|in|di)\s+(?P<c>{every})\s*\(\s*(?:{prov})\s*\)"
+            rf"|^\W*(?P<d>{every})\s*\(\s*(?:{prov})\s*\)", _re.I))
+    return _TOWN_RX[city]
 
 
 def detect_misrepresented_address(title: str,
                                   description: str,
                                   city: str = "milano") -> tuple[bool, str]:
     """
-    Returns (is_misrepresented, reason). Three signals, checked in order:
-      A) Comune name immediately followed by its province code parenthetical
-         — e.g. "Opera (MI)" inside a "Milano" listing.
-      B) "a X km da [city]" admission with X ≥ 3.
-      C) Adjacent comune name in the first 300 chars (description preamble).
+    Returns (is_misrepresented, reason). Two signals:
+      A) The first 300 characters place the flat in a town outside the city:
+         "a Rozzano", "nel comune di Opera", "Opera (MI)" at the start.
+         Never a street named after a town, nor an agency's own address.
+      B) "a X km da Milano" with X ≥ 3.
 
-    Conservative on false-positives: legitimate Milan listings sometimes
-    say "Milano (MI)" or reference a comune as a landmark deep in the body
-    — neither pattern fires.
+    Until 2026-12-25 any mention of a town counted: Corso Magenta, Via Corsico,
+    "la nostra società opera", "uffici ad Assago, Milano" (", mi" matched
+    "Milano"). On that day 67 live ads matched and 66 of them were in Milan.
     """
-    adjacent = ADJACENT_COMUNI_BY_CITY.get((city or "milano").lower())
-    if not adjacent:
+    city = (city or "milano").lower()
+    if city not in ADJACENT_COMUNI_BY_CITY or not description:
         return False, ""
-
-    desc_lower = (description or "")[:1500].lower()
-    if not desc_lower:
-        return False, ""
-
-    # A) Comune + province parenthetical. The (MI) / (RM) / (NA) sticker is
-    #    a deliberate marker agencies write so the buyer doesn't get confused
-    #    — which is exactly the smoking gun we want to flag.
-    for comune in adjacent:
-        for marker in (f"{comune} (mi)", f"{comune}(mi)", f"{comune}, mi",
-                       f"{comune} (rm)", f"{comune}, rm",
-                       f"{comune} (na)", f"{comune}, na"):
-            if marker in desc_lower:
-                return True, f'Listed as {city} but description says "{comune}"'
-
-    # B) Distance-disclaimer phrase. Anything < 3 km is plausible Milan
-    #    (a 2-km radius covers a lot of the city); ≥ 3 km is definitively
-    #    out of the central comune.
-    m = _DISTANCE_PATTERN.search(desc_lower)
+    streets, placed = _town_rx(city)
+    m = placed.search(streets.sub(" ", description[:300]))
     if m:
-        try:
-            km = int(m.group(1))
-        except (TypeError, ValueError):
-            km = 0
-        if km >= 3:
-            return True, f"Description admits property is {km} km away from claimed location"
-
-    # C) Adjacent comune name in the opening 300 chars without the
-    #    province sticker. Catches "Ad Opera proponiamo bilocale…"-style
-    #    openings where the marker convention isn't used.
-    head = desc_lower[:300]
-    for comune in adjacent:
-        if f" {comune} " in head or head.startswith(comune + " "):
-            return True, f'Description opens with reference to "{comune}"'
-
+        return True, f'Description places it in "{next(g for g in m.groups() if g).lower()}"'
+    m = _DISTANCE_PATTERN.search(description[:1500])
+    if m and m.group(2).lower() == city and int(m.group(1)) >= 3:
+        return True, f"Description admits property is {m.group(1)} km away from claimed location"
     return False, ""
+
+
+def names_other_town(title: str, towns) -> str | None:
+    """The town outside Milan a title names, if any: "Bilocale in centro
+    Vimercate", never "Viale Monza 50", "Via Melzo" or "Marco d'Agrate"."""
+    names = "|".join(sorted(map(_re.escape, set(towns) - AMBIGUOUS_COMUNI), key=len, reverse=True))
+    text = _street_rx(names).sub(" ", title or "")
+    # "zona Baggio-Cesano Boscone": next to it. The pin says on which side.
+    text = _re.sub(rf"\bzona\s+(?:[\w'’]+[\s-]+){{0,2}}?(?:{names})\b", " ", text, flags=_re.I)
+    m = _re.search(rf"(?<!\bd['’ ])(?<!\bda )\b({names})\b", text, _re.I)
+    return m.group(1).title() if m else None
 
 
 def is_outside_city_bbox(lat: float | None,

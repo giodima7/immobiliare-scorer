@@ -240,24 +240,17 @@ _WANTED_RX = re.compile(r"\bcerc(?:o|hiamo|asi)\s+(?:casa|appartament\w+|bilocal
 
 # Another town named in the title ("Bilocale in centro Vimercate"): Subito's
 # "Milano" search lets them in. fetch_listings' list of the comuni around
-# Milan without the ones that are also words or metro stops (Opera, Pero,
-# Rho), plus a few further out seen in the listings.
-def _other_town_rx():
-    from fetch_listings import MILAN_ADJACENT_COMUNI
-    towns = (set(MILAN_ADJACENT_COMUNI) - {"opera", "pero", "rho"}) | {
-        "vimercate", "monza", "bollate", "garbagnate", "legnano", "brugherio", "lainate",
-        "arese", "senago", "melzo", "gorgonzola", "carugate", "agrate", "peschiera borromeo"}
-    return re.compile(r"\b(" + "|".join(sorted(map(re.escape, towns), key=len, reverse=True)) + r")\b", re.I)
-
-
-_OTHER_TOWN = None
+# Milan, plus a few further out seen in the listings. Street names don't count:
+# until 2026-12-25 "Viale Monza 50" and "Corso Magenta 32" read as towns and
+# hid 126 Casa.it rentals and 3 of Subito's.
+_MORE_TOWNS = frozenset({
+    "vimercate", "monza", "bollate", "garbagnate", "legnano", "brugherio", "lainate",
+    "arese", "senago", "melzo", "gorgonzola", "carugate", "agrate", "peschiera borromeo"})
 
 
 def other_town(title: str) -> Optional[str]:
-    global _OTHER_TOWN
-    _OTHER_TOWN = _OTHER_TOWN or _other_town_rx()
-    m = _OTHER_TOWN.search(_fold(title))
-    return m.group(1).title() if m else None
+    from fetch_listings import MILAN_ADJACENT_COMUNI, names_other_town
+    return names_other_town(_fold(title), MILAN_ADJACENT_COMUNI | _MORE_TOWNS)
 
 
 def _is_fake(title: str, body: str) -> bool:
@@ -612,7 +605,7 @@ def settle_places(rows: list, pool: list, source: str = SOURCE) -> dict:
         lat, lon = r.get("latitude"), r.get("longitude")
         if lat is None or lon is None:
             continue
-        if omi_lookup.lookup_for_city(float(lat), float(lon), city="milano")[1] != "polygon":
+        if omi_lookup.outside_city(float(lat), float(lon)):
             r.update(is_outside_city=True, is_fake=True, misrep_reason="Pin outside the Comune di Milano")
             out["outside"] += 1
             continue
