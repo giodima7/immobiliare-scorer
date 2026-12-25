@@ -423,9 +423,12 @@ def rescore_sales(log=print) -> dict:
             scoring.apply_gem_rule(l)
         estimate_rents(scored)
         write_snapshot(SALES_PATH, [{k: v for k, v in l.items() if k != "omi"} for l in scored])
-    rec = {"pages_applied": applied, "excluded": sum(1 for l in scored if l.get("excluded")),
+    def hidden(l):        # "_excluded" until the file is written
+        return l.get("excluded") or l.get("_excluded")
+
+    rec = {"pages_applied": applied, "excluded": sum(1 for l in scored if hidden(l)),
            "nuda": sum(1 for l in scored if l.get("is_nuda_proprieta")),
-           "visible": sum(1 for l in scored if not l.get("is_stale") and not l.get("excluded"))}
+           "visible": sum(1 for l in scored if not l.get("is_stale") and not hidden(l))}
     log(f"Sales rescored — {rec}")
     return rec
 

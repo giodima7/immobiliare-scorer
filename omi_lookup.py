@@ -133,6 +133,20 @@ def _load_city(city: str) -> dict:
     return _city_cache[city]
 
 
+def outside_city(lat: float, lng: float, city: str = "milano", slack_deg: float = 0.0015) -> bool:
+    """True when the point is outside every zone by more than ~150 m. The
+    zones leave thin gaps between them: Viale Monte Nero and Via Venini fall
+    in one, and read as outside Milan until 2026-12-25. Without the zones'
+    file nothing is outside."""
+    try:
+        polygons = _load_city(city)["polygons"]
+    except Exception as exc:
+        _log.error("[omi] load failed for %s: %s", city, exc)
+        return False
+    pt = Point(lng, lat)
+    return bool(polygons) and min(p["geom"].distance(pt) for p in polygons) > slack_deg
+
+
 def lookup_for_city(lat: float, lng: float, city: str = "milano",
                     centroid_fallback: bool = True) -> tuple[Optional[dict], str]:
     """
